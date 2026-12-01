@@ -251,6 +251,8 @@ switch ($endpoint) {
     case 'admin-comp-result':        requirePost(); compAdminResult(); break;
     case 'admin-comp-clear-result':  requirePost(); compAdminClearResult(); break;
     case 'admin-comp-delete-draw':   requirePost(); compAdminDeleteDraw(); break;
+    case 'admin-cup-archive':        cupAdminListArchive(); break;
+    case 'admin-cup-restore':        requirePost(); cupAdminRestore(); break;
 
     case 'settings':              listSettings(); break;
     case 'update-setting':        requirePost(); adminUpdateSetting(); break;
@@ -2492,123 +2494,477 @@ function advanceCupWinner($matchId) {
     }
 }
 
-// Generate a random first-round draw for a division's knockout cup.
-// Wipes any existing cup matches for the division (and their child
-// stats via CASCADE), then inserts a complete bracket (all rounds)
-// with first-round teams populated and later rounds left pending so
-// they fill in as winners advance. Handles odd team counts by padding
-// with NULL placeholders that auto-advance the real opponent. Also
-// treats any team with "bye" in its name (case-insensitive) as a
-// virtual bye and auto-advances its opponent.
+// POST admin-cup-draw {division, manual?, matches?, round1_date?}: makes a
+// division's Knockout Cup draw. Random by default; with manual: true the
+// admin gives every first-round match in order ({home, away} team ids,
+// null for a bye, and optionally home_score/away_score for a match already
+// played), so a draw made elsewhere, or one lost, can be set up again.
+//
+// A draw that already has a played result is never replaced: the admin
+// must delete those results first. Otherwise the old draw is saved to
+// cup_draw_archive (the Cups tab can restore it), then every cup match in
+// the division is deleted with its games, 180s and high finishes, and the
+// new bracket is inserted: all rounds, first round filled, later rounds
+// pending until winners arrive. A team named "Bye" counts as a bye.
 function adminCupDraw() {
     global $pdo;
-    requireAdmin();
+    $adminId = requireAdmin();
     $d = readJsonBody();
     $division = isset($d['division']) ? $d['division'] : '';
     if (!in_array($division, ['premier', 'a'], true)) {
         returnJson(['success' => false, 'error' => 'division must be premier or a']);
     }
+    $manual = compBool($d['manual'] ?? false);
 
     try {
-        // Snapshot teams
         $stmt = $pdo->prepare('SELECT team_id, team_name FROM teams WHERE division = ? ORDER BY team_id');
         $stmt->execute([$division]);
         $teams = $stmt->fetchAll();
         if (count($teams) < 2) {
             returnJson(['success' => false, 'error' => 'Need at least 2 teams in the division to draw a cup']);
         }
-
         list($bracketSize, $rounds) = cupBracketLayout(count($teams));
         if (!$rounds) {
             returnJson(['success' => false, 'error' => 'Unsupported team count: ' . count($teams)]);
         }
+        if ($manual) {
+            list($slots, $scores) = cupManualSlots($d['matches'] ?? null, $teams, $bracketSize, $division);
+            $round1Date = cupParseDate($d['round1_date'] ?? null);
+        } else {
+            $slots = cupRandomSlots($teams, $bracketSize);
+            $scores = [];
+            $round1Date = date('Y-m-d');
+        }
+    } catch (DomainException $e) {
+        returnJson(['success' => false, 'error' => $e->getMessage()]);
+    }
 
+    try {
         $pdo->beginTransaction();
-
-        // Wipe existing cup matches in this division; cascade clears
-        // singles/doubles/180s/finishes via ON DELETE CASCADE.
-        $pdo->prepare("DELETE FROM matches WHERE division = ? AND match_type = 'cup'")
-            ->execute([$division]);
-
-        // Shuffle teams, then pad with NULLs to bracket size.
-        shuffle($teams);
-        while (count($teams) < $bracketSize) $teams[] = null;
-
-        // Round-spread dates: round 1 today, each later round +7 days.
-        $base = new DateTime();
-        $dates = [];
-        for ($r = 0; $r < count($rounds); $r++) {
-            $dt = clone $base;
-            $dt->modify('+' . ($r * 7) . ' days');
-            $dates[] = $dt->format('Y-m-d');
+        // Lock first, so a result being saved right now is either in the
+        // check below or waits until the new draw is in.
+        knockoutLockDivision($division);
+        $current = knockoutMatches($division);
+        $played = knockoutPlayedCount($current);
+        if ($played > 0) {
+            $pdo->rollBack();
+            returnJson(['success' => false, 'locked' => true, 'played' => $played, 'error' => knockoutLockedMsg($division, $played, 'redrawn')]);
         }
-
-        // Insert all matches, capture IDs round-by-round.
-        $insertScheduled = $pdo->prepare("INSERT INTO matches (home_team_id, away_team_id, match_date, match_type, division, status, cup_round) VALUES (?, ?, ?, 'cup', ?, 'scheduled', ?)");
-        $insertCompleted = $pdo->prepare("INSERT INTO matches (home_team_id, away_team_id, match_date, match_type, division, status, cup_round, home_score, away_score) VALUES (?, ?, ?, 'cup', ?, 'completed', ?, ?, ?)");
-        $insertPending   = $pdo->prepare("INSERT INTO matches (home_team_id, away_team_id, match_date, match_type, division, status, cup_round) VALUES (NULL, NULL, ?, 'cup', ?, 'pending', ?)");
-        $updateNext      = $pdo->prepare('UPDATE matches SET next_match_id = ?, next_match_slot = ? WHERE match_id = ?');
-
-        // ROUND 1
-        $isByeTeam = function($t) {
-            if (!$t) return true;
-            return stripos($t['team_name'], 'bye') !== false;
-        };
-        $round1Ids = [];
-        $autoAdvanced = [];   // [match_id => winning_team_id] for bye matches
-        $matchCount = $bracketSize / 2;
-        for ($i = 0; $i < $matchCount; $i++) {
-            $h = $teams[$i * 2];
-            $a = $teams[$i * 2 + 1];
-            $hId = $h ? (int)$h['team_id'] : null;
-            $aId = $a ? (int)$a['team_id'] : null;
-            $hBye = $isByeTeam($h);
-            $aBye = $isByeTeam($a);
-
-            if ($hBye && $aBye) {
-                // Both sides empty – degenerate, mark completed 0-0 with no winner.
-                $insertCompleted->execute([$hId, $aId, $dates[0], $division, $rounds[0], 0, 0]);
-            } elseif ($hBye) {
-                // Away advances
-                $insertCompleted->execute([$hId, $aId, $dates[0], $division, $rounds[0], 0, 1]);
-                $autoAdvanced[(int)$pdo->lastInsertId()] = $aId;
-            } elseif ($aBye) {
-                // Home advances
-                $insertCompleted->execute([$hId, $aId, $dates[0], $division, $rounds[0], 1, 0]);
-                $autoAdvanced[(int)$pdo->lastInsertId()] = $hId;
-            } else {
-                $insertScheduled->execute([$hId, $aId, $dates[0], $division, $rounds[0]]);
-            }
-            $round1Ids[] = (int)$pdo->lastInsertId();
-        }
-
-        // ROUNDS 2..N (pending placeholders)
-        $previousIds = $round1Ids;
-        for ($r = 1; $r < count($rounds); $r++) {
-            $thisRoundIds = [];
-            $thisCount = $bracketSize / pow(2, $r + 1);
-            for ($i = 0; $i < $thisCount; $i++) {
-                $insertPending->execute([$dates[$r], $division, $rounds[$r]]);
-                $thisRoundIds[] = (int)$pdo->lastInsertId();
-            }
-            // Link previous round into this one (two-at-a-time).
-            for ($i = 0; $i < count($previousIds); $i++) {
-                $nextId = $thisRoundIds[intdiv($i, 2)];
-                $slot   = ($i % 2 === 0) ? 'home' : 'away';
-                $updateNext->execute([$nextId, $slot, $previousIds[$i]]);
-            }
-            $previousIds = $thisRoundIds;
-        }
-
-        // Propagate bye auto-advances into the next round so the captain
-        // never has to submit a placeholder bye match.
-        foreach ($autoAdvanced as $matchId => $_) advanceCupWinner($matchId);
-
+        $archived = $current ? knockoutArchive($division, 'redraw', $adminId, $current) : false;
+        knockoutDeleteDivision($division);
+        cupInsertBracket($division, $slots, $rounds, $round1Date, $scores);
         $pdo->commit();
-        returnJson(['success' => true, 'bracket_size' => $bracketSize, 'rounds' => $rounds, 'team_count' => count(array_filter($teams))]);
+        returnJson([
+            'success'      => true,
+            'manual'       => $manual,
+            'bracket_size' => $bracketSize,
+            'rounds'       => $rounds,
+            'team_count'   => count($teams),
+            'results'      => count($scores),
+            'replaced'     => count($current) > 0,
+            'archived'     => $archived,
+        ]);
     } catch (Exception $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         returnJson(['success' => false, 'error' => 'Draw failed: ' . $e->getMessage()]);
+    }
+}
+
+// A team that counts as a bye: an empty place or a team named "Bye".
+function cupIsByeTeam($t) {
+    return $t === null || stripos($t['team_name'], 'bye') !== false;
+}
+
+// A random first round as $bracketSize places in draw order (match 1 home,
+// match 1 away, match 2 home...): team rows, or null for an empty place.
+// Each bye is drawn against a real team, so no match is bye v bye unless
+// byes outnumber the real teams.
+function cupRandomSlots($teams, $bracketSize) {
+    $real = [];
+    $byes = [];
+    foreach ($teams as $t) {
+        if (cupIsByeTeam($t)) $byes[] = $t; else $real[] = $t;
+    }
+    while (count($real) + count($byes) < $bracketSize) $byes[] = null;
+    shuffle($real);
+    shuffle($byes);
+    $pairs = [];
+    while ($real && $byes) $pairs[] = [array_pop($real), array_pop($byes)];
+    while (count($real) >= 2) $pairs[] = [array_pop($real), array_pop($real)];
+    while ($byes) $pairs[] = [array_pop($byes), array_pop($byes)];
+    shuffle($pairs);
+    $slots = [];
+    foreach ($pairs as $p) { $slots[] = $p[0]; $slots[] = $p[1]; }
+    return $slots;
+}
+
+// Checks a manual draw's first round ($list: one {home, away, home_score?,
+// away_score?} per match, in order) and returns [places as in
+// cupRandomSlots(), scores by 0-based match index]. Every team in the
+// division must be placed exactly once; the other places are byes.
+function cupManualSlots($list, $teams, $bracketSize, $division) {
+    $matchCount = intdiv($bracketSize, 2);
+    if (!is_array($list) || count($list) !== $matchCount) {
+        throw new DomainException("The first round has $matchCount matches: send every one of them. Refresh the page and try again.");
+    }
+    $byId = [];
+    foreach ($teams as $t) $byId[(int)$t['team_id']] = $t;
+    $divisionName = $division === 'premier' ? 'Premier Division' : 'A Division';
+    $used = [];
+    $slots = [];
+    $scores = [];
+    $byeCount = 0;
+    $doubleByes = [];
+    foreach (array_values($list) as $i => $m) {
+        $label = 'Match ' . ($i + 1);
+        if (!is_array($m)) throw new DomainException("$label is not filled in.");
+        $pair = [];
+        foreach (['home', 'away'] as $side) {
+            $v = $m[$side] ?? null;
+            if ($v === null || $v === '' || $v === 'bye') {
+                $pair[] = null;
+                continue;
+            }
+            $id = compInt($v);
+            if ($id === null || !isset($byId[$id])) {
+                throw new DomainException("$label: a team is not in the $divisionName. Refresh the page and try again.");
+            }
+            if (isset($used[$id])) throw new DomainException($byId[$id]['team_name'] . ' is in the draw twice.');
+            $used[$id] = true;
+            $pair[] = $byId[$id];
+        }
+        $homeBye = cupIsByeTeam($pair[0]);
+        $awayBye = cupIsByeTeam($pair[1]);
+        $byeCount += ($homeBye ? 1 : 0) + ($awayBye ? 1 : 0);
+        if ($homeBye && $awayBye) $doubleByes[] = $i + 1;
+
+        $h = $m['home_score'] ?? null;
+        $a = $m['away_score'] ?? null;
+        $hBlank = $h === null || $h === '';
+        $aBlank = $a === null || $a === '';
+        if (!$hBlank || !$aBlank) {
+            if ($hBlank || $aBlank) throw new DomainException("$label: enter both scores, or neither.");
+            if ($homeBye || $awayBye) throw new DomainException("$label is a bye, so it has no score: the team goes straight through.");
+            $h = compInt(is_int($h) ? $h : (string)$h);
+            $a = compInt(is_int($a) ? $a : (string)$a);
+            if ($h === null || $a === null || max($h, $a) !== 5 || min($h, $a) > 4) {
+                throw new DomainException("$label: the winner has 5 games and the loser 0 to 4 (5-4 when the 1001 team game decided it).");
+            }
+            $scores[$i] = [$h, $a];
+        }
+        $slots[] = $pair[0];
+        $slots[] = $pair[1];
+    }
+    if (count($used) !== count($teams)) {
+        $missing = [];
+        foreach ($teams as $t) {
+            if (!isset($used[(int)$t['team_id']])) $missing[] = $t['team_name'];
+        }
+        throw new DomainException('Every team in the division must be in the draw. Missing: ' . implode(', ', $missing) . '.');
+    }
+    // Bye v bye leaves a place in the next round empty for good, so it is
+    // only allowed when there are more byes than teams to meet them.
+    $realCount = $bracketSize - $byeCount;
+    if ($doubleByes && $byeCount <= $realCount) {
+        throw new DomainException('Match ' . implode(', ', $doubleByes) . ' would be a bye against a bye. Put each bye against a team.');
+    }
+    return [$slots, $scores];
+}
+
+// A YYYY-MM-DD date from the request, or today when none is sent.
+function cupParseDate($v) {
+    if ($v === null || $v === '') return date('Y-m-d');
+    if (!is_string($v) || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $v, $p)
+        || !checkdate((int)$p[2], (int)$p[3], (int)$p[1]) || (int)$p[1] < 2000) {
+        throw new DomainException('The first-round date must be a real date.');
+    }
+    return $v;
+}
+
+// Inserts a whole bracket for $division from $slots (cupRandomSlots()
+// order). Round 1 is dated $round1Date and each later round a week after
+// the one before. Byes, and the first-round matches in $scores, are
+// completed and their winners moved into round 2.
+function cupInsertBracket($division, $slots, $rounds, $round1Date, $scores) {
+    global $pdo;
+    $dates = [];
+    for ($r = 0; $r < count($rounds); $r++) {
+        $dt = new DateTime($round1Date);
+        $dt->modify('+' . ($r * 7) . ' days');
+        $dates[] = $dt->format('Y-m-d');
+    }
+
+    $insertScheduled = $pdo->prepare("INSERT INTO matches (home_team_id, away_team_id, match_date, match_type, division, status, cup_round) VALUES (?, ?, ?, 'cup', ?, 'scheduled', ?)");
+    $insertCompleted = $pdo->prepare("INSERT INTO matches (home_team_id, away_team_id, match_date, match_type, division, status, cup_round, home_score, away_score) VALUES (?, ?, ?, 'cup', ?, 'completed', ?, ?, ?)");
+    $insertPending   = $pdo->prepare("INSERT INTO matches (home_team_id, away_team_id, match_date, match_type, division, status, cup_round) VALUES (NULL, NULL, ?, 'cup', ?, 'pending', ?)");
+    $updateNext      = $pdo->prepare('UPDATE matches SET next_match_id = ?, next_match_slot = ? WHERE match_id = ?');
+
+    // ROUND 1
+    $round1Ids = [];
+    $decided = [];   // matches whose winner moves on once the rounds are linked
+    $matchCount = intdiv(count($slots), 2);
+    for ($i = 0; $i < $matchCount; $i++) {
+        $h = $slots[$i * 2];
+        $a = $slots[$i * 2 + 1];
+        $hId = $h ? (int)$h['team_id'] : null;
+        $aId = $a ? (int)$a['team_id'] : null;
+        $hBye = cupIsByeTeam($h);
+        $aBye = cupIsByeTeam($a);
+
+        if ($hBye && $aBye) {
+            // Both sides empty – degenerate, mark completed 0-0 with no winner.
+            $insertCompleted->execute([$hId, $aId, $dates[0], $division, $rounds[0], 0, 0]);
+        } elseif ($hBye) {
+            $insertCompleted->execute([$hId, $aId, $dates[0], $division, $rounds[0], 0, 1]);
+            $decided[] = (int)$pdo->lastInsertId();
+        } elseif ($aBye) {
+            $insertCompleted->execute([$hId, $aId, $dates[0], $division, $rounds[0], 1, 0]);
+            $decided[] = (int)$pdo->lastInsertId();
+        } elseif (isset($scores[$i])) {
+            $insertCompleted->execute([$hId, $aId, $dates[0], $division, $rounds[0], $scores[$i][0], $scores[$i][1]]);
+            $decided[] = (int)$pdo->lastInsertId();
+        } else {
+            $insertScheduled->execute([$hId, $aId, $dates[0], $division, $rounds[0]]);
+        }
+        $round1Ids[] = (int)$pdo->lastInsertId();
+    }
+
+    // ROUNDS 2..N (pending placeholders)
+    $previousIds = $round1Ids;
+    for ($r = 1; $r < count($rounds); $r++) {
+        $thisRoundIds = [];
+        $thisCount = intdiv(count($previousIds), 2);
+        for ($i = 0; $i < $thisCount; $i++) {
+            $insertPending->execute([$dates[$r], $division, $rounds[$r]]);
+            $thisRoundIds[] = (int)$pdo->lastInsertId();
+        }
+        // Link previous round into this one (two-at-a-time).
+        for ($i = 0; $i < count($previousIds); $i++) {
+            $nextId = $thisRoundIds[intdiv($i, 2)];
+            $slot   = ($i % 2 === 0) ? 'home' : 'away';
+            $updateNext->execute([$nextId, $slot, $previousIds[$i]]);
+        }
+        $previousIds = $thisRoundIds;
+    }
+
+    // Byes and results already played go straight into round 2, so
+    // nobody has to submit them.
+    foreach ($decided as $matchId) advanceCupWinner($matchId);
+}
+
+// ---------------------- Knockout Cup: redraw lock and saved copies ----------------------
+
+// Locks every Knockout Cup match of $division until the transaction ends,
+// so a result can't be saved halfway through a redraw or restore. Run it
+// first in the transaction: InnoDB's snapshot starts at the first plain
+// read, so later reads then see every result committed before the lock.
+function knockoutLockDivision($division) {
+    global $pdo;
+    $stmt = $pdo->prepare("SELECT match_id FROM matches WHERE division = ? AND match_type = 'cup' FOR UPDATE");
+    $stmt->execute([$division]);
+    $stmt->fetchAll();
+}
+
+// The division's Knockout Cup matches with both team names, in the order
+// they were made (round by round).
+function knockoutMatches($division) {
+    global $pdo;
+    $stmt = $pdo->prepare("SELECT m.match_id, m.status, m.cup_round, m.home_team_id, m.away_team_id,
+                                  m.home_score, m.away_score, ht.team_name AS home_team, at.team_name AS away_team
+                           FROM matches m
+                           LEFT JOIN teams ht ON m.home_team_id = ht.team_id
+                           LEFT JOIN teams at ON m.away_team_id = at.team_id
+                           WHERE m.division = ? AND m.match_type = 'cup'
+                           ORDER BY m.match_id");
+    $stmt->execute([$division]);
+    return $stmt->fetchAll();
+}
+
+// How many of $matches (knockoutMatches()) have a played result.
+function knockoutPlayedCount($matches) {
+    $n = 0;
+    foreach ($matches as $m) {
+        if ($m['status'] === 'completed' && !isCupBye($m)) $n++;
+    }
+    return $n;
+}
+
+function knockoutLockedMsg($division, $played, $verb) {
+    $name = ($division === 'premier' ? 'Premier Division' : 'A Division') . ' Knockout Cup';
+    $results = $played === 1 ? '1 result' : "$played results";
+    return "The $name has $results, so it can't be $verb: that would wipe them. "
+        . 'If it really must be drawn again, delete those results first on the Match results tab (latest round first), then try again.';
+}
+
+// $matches (knockoutMatches()) in words, round by round, for the list of
+// saved copies: [['round' => 'Last 16', 'lines' => ['A 5-3 B', ...]], ...].
+function knockoutSummary($matches) {
+    $rounds = [];
+    foreach ($matches as $m) {
+        $home = $m['home_team_id'] ? (string)$m['home_team'] : null;
+        $away = $m['away_team_id'] ? (string)$m['away_team'] : null;
+        if ($home === null && $away === null) continue;
+        $done = $m['status'] === 'completed';
+        if ($done && isCupBye($m)) {
+            $through = cupMatchWinner($m) === (int)$m['home_team_id'] ? $home : $away;
+            if ($through === null) continue;
+            $line = "$through: bye";
+        } elseif ($done) {
+            $line = $home . ' ' . (int)$m['home_score'] . '-' . (int)$m['away_score'] . ' ' . $away;
+        } else {
+            $line = ($home ?? 'to be decided') . ' v ' . ($away ?? 'to be decided');
+        }
+        $round = (string)($m['cup_round'] ?? 'Round');
+        if (!isset($rounds[$round])) $rounds[$round] = [];
+        $rounds[$round][] = $line;
+    }
+    $out = [];
+    foreach ($rounds as $round => $lines) $out[] = ['round' => $round, 'lines' => $lines];
+    return $out;
+}
+
+// Child tables of a cup match that hold its results, with their primary keys.
+function knockoutResultTables() {
+    return ['one_eighties' => 'id', 'high_finishes' => 'id', 'singles_results' => 'result_id',
+            'doubles_results' => 'result_id', 'points_adjustments' => 'adjustment_id'];
+}
+
+// Saves every row of the division's Knockout Cup to cup_draw_archive:
+// matches, games and their players, 180s, high finishes. $matches is
+// knockoutMatches() for the summary. False when there is nothing to save
+// or the archive table hasn't been made yet.
+function knockoutArchive($division, $reason, $adminId, $matches) {
+    global $pdo;
+    if (!$matches || !cupArchiveReady()) return false;
+    $stmt = $pdo->prepare("SELECT * FROM matches WHERE division = ? AND match_type = 'cup' ORDER BY match_id");
+    $stmt->execute([$division]);
+    $rows = $stmt->fetchAll();
+    $ids = array_map(fn($r) => (int)$r['match_id'], $rows);
+    $tables = ['matches' => $rows];
+    if (schemaHas('cup_games')) {
+        $tables['cup_games'] = cupRowsWhereIn('cup_games', 'match_id', $ids);
+        $gameIds = array_map(fn($r) => (int)$r['game_id'], $tables['cup_games']);
+        $tables['cup_game_players'] = schemaHas('cup_game_players') ? cupRowsWhereIn('cup_game_players', 'game_id', $gameIds) : [];
+    }
+    foreach (knockoutResultTables() as $table => $pk) {
+        if (schemaHas($table)) $tables[$table] = cupRowsWhereIn($table, 'match_id', $ids);
+    }
+    $data = ['kind' => 'knockout', 'version' => 1, 'division' => $division, 'tables' => $tables];
+    cupArchiveWrite('knockout', $division, $reason, $data, count($rows), knockoutPlayedCount($matches),
+                    knockoutSummary($matches), $adminId);
+    return true;
+}
+
+// Deletes every Knockout Cup match of the division; their games, 180s and
+// high finishes go with them (ON DELETE CASCADE).
+function knockoutDeleteDivision($division) {
+    global $pdo;
+    $pdo->prepare("DELETE FROM matches WHERE division = ? AND match_type = 'cup'")->execute([$division]);
+}
+
+// Puts a saved Knockout Cup draw ($data from knockoutArchive()) back as
+// the division's draw, inside the caller's transaction. The draw there now
+// is saved first, so a restore can itself be undone. Rows get new ids and
+// every link between them is rewritten to match.
+function knockoutRestoreDraw($data, $division, $adminId) {
+    global $pdo;
+    $t = is_array($data['tables'] ?? null) ? $data['tables'] : [];
+    $matches = is_array($t['matches'] ?? null) ? $t['matches'] : [];
+    if (!$matches) throw new DomainException('This saved copy has no matches in it.');
+    knockoutLockDivision($division);
+
+    // Teams and players it needs must still exist.
+    $teamIds = [];
+    foreach ($matches as $m) {
+        foreach (['home_team_id', 'away_team_id', 'forfeit_team_id'] as $c) {
+            if (!empty($m[$c])) $teamIds[] = (int)$m[$c];
+        }
+    }
+    $lostTeams = count(array_diff(array_unique($teamIds), array_keys(cupExistingIds('teams', 'team_id', $teamIds))));
+    if ($lostTeams) {
+        throw new DomainException(($lostTeams === 1 ? 'A team' : "$lostTeams teams") . ' in this saved draw '
+            . ($lostTeams === 1 ? 'has' : 'have') . " since been deleted, so it can't be put back. Set the draw by hand instead.");
+    }
+    $playerCols = ['cup_game_players' => ['player_id'], 'one_eighties' => ['player_id'], 'high_finishes' => ['player_id'],
+                   'singles_results' => ['home_player_id', 'away_player_id'],
+                   'doubles_results' => ['home_player1_id', 'home_player2_id', 'away_player1_id', 'away_player2_id']];
+    $playerIds = [];
+    foreach ($playerCols as $table => $cols) {
+        foreach ((is_array($t[$table] ?? null) ? $t[$table] : []) as $r) {
+            foreach ($cols as $c) {
+                if (!empty($r[$c])) $playerIds[] = (int)$r[$c];
+            }
+        }
+    }
+    $lostPlayers = count(array_diff(array_unique($playerIds), array_keys(cupExistingIds('players', 'player_id', $playerIds))));
+    if ($lostPlayers) {
+        throw new DomainException(($lostPlayers === 1 ? 'A player' : "$lostPlayers players") . ' who played in this saved draw '
+            . ($lostPlayers === 1 ? 'has' : 'have') . " since been deleted, so it can't be put back. Set the draw by hand instead.");
+    }
+
+    $current = knockoutMatches($division);
+    if ($current) {
+        knockoutArchive($division, 'restore', $adminId, $current);
+        knockoutDeleteDivision($division);
+    }
+
+    // A captain or admin deleted since is left blank, as their foreign keys would.
+    $captainIds = [];
+    foreach ($matches as $m) {
+        if (!empty($m['submitted_by_captain_id'])) $captainIds[] = (int)$m['submitted_by_captain_id'];
+    }
+    $captains = cupExistingIds('team_captains', 'captain_id', $captainIds);
+
+    $matchMap = [];
+    $links = [];
+    foreach ($matches as $m) {
+        $old = (int)$m['match_id'];
+        $links[$old] = $m['next_match_id'] ?? null;
+        $m['next_match_id'] = null;
+        $m['division'] = $division;
+        $m['match_type'] = 'cup';
+        if (!empty($m['submitted_by_captain_id']) && !isset($captains[(int)$m['submitted_by_captain_id']])) {
+            $m['submitted_by_captain_id'] = null;
+        }
+        $matchMap[$old] = cupInsertRow('matches', $m, 'match_id');
+    }
+    $link = $pdo->prepare('UPDATE matches SET next_match_id = ? WHERE match_id = ?');
+    foreach ($links as $old => $next) {
+        if ($next !== null && isset($matchMap[(int)$next])) $link->execute([$matchMap[(int)$next], $matchMap[$old]]);
+    }
+
+    $gameMap = [];
+    if (schemaHas('cup_games')) {
+        foreach ((is_array($t['cup_games'] ?? null) ? $t['cup_games'] : []) as $g) {
+            $matchId = $matchMap[(int)$g['match_id']] ?? null;
+            if ($matchId === null) continue;
+            $old = (int)$g['game_id'];
+            $g['match_id'] = $matchId;
+            $gameMap[$old] = cupInsertRow('cup_games', $g, 'game_id');
+        }
+        foreach ((is_array($t['cup_game_players'] ?? null) ? $t['cup_game_players'] : []) as $p) {
+            $gameId = $gameMap[(int)$p['game_id']] ?? null;
+            if ($gameId === null) continue;
+            $p['game_id'] = $gameId;
+            cupInsertRow('cup_game_players', $p, 'id');
+        }
+    }
+    $adminIds = [];
+    foreach ((is_array($t['points_adjustments'] ?? null) ? $t['points_adjustments'] : []) as $r) {
+        if (!empty($r['created_by_admin_id'])) $adminIds[] = (int)$r['created_by_admin_id'];
+    }
+    $admins = cupExistingIds('admins', 'admin_id', $adminIds);
+    foreach (knockoutResultTables() as $table => $pk) {
+        if (!schemaHas($table)) continue;
+        foreach ((is_array($t[$table] ?? null) ? $t[$table] : []) as $r) {
+            $matchId = $matchMap[(int)$r['match_id']] ?? null;
+            if ($matchId === null) continue;
+            $r['match_id'] = $matchId;
+            if ($table === 'points_adjustments' && !empty($r['created_by_admin_id']) && !isset($admins[(int)$r['created_by_admin_id']])) {
+                $r['created_by_admin_id'] = null;
+            }
+            cupInsertRow($table, $r, $pk);
+        }
     }
 }
 
@@ -2680,6 +3036,9 @@ function adminSeasonReset() {
     if (schemaHas('points_adjustments')) array_unshift($tables, 'points_adjustments');
     if (schemaHas('cup_games')) array_unshift($tables, 'cup_game_players', 'cup_games');
     if (schemaHas('comp_draws')) array_unshift($tables, 'comp_entry_players', 'comp_matches', 'comp_entries', 'comp_draws');
+    // Saved copies of last season's cup draws point at teams and players
+    // that are about to go, so they go too.
+    if (schemaHas('cup_draw_archive')) array_unshift($tables, 'cup_draw_archive');
     $cleared = [];
     try {
         $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');

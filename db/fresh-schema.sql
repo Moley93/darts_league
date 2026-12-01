@@ -27,6 +27,7 @@ DROP PROCEDURE IF EXISTS `advance_cup_winner`;
 DROP PROCEDURE IF EXISTS `calculate_player_rankings`;
 DROP PROCEDURE IF EXISTS `update_league_standings`;
 
+DROP TABLE IF EXISTS `cup_draw_archive`;
 DROP TABLE IF EXISTS `comp_entry_players`;
 DROP TABLE IF EXISTS `comp_matches`;
 DROP TABLE IF EXISTS `comp_entries`;
@@ -535,6 +536,31 @@ CREATE TABLE `comp_matches` (
   PRIMARY KEY (`match_id`),
   KEY `idx_comp_matches_draw` (`draw_id`),
   CONSTRAINT `comp_matches_draw_fk` FOREIGN KEY (`draw_id`) REFERENCES `comp_draws` (`draw_id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3 COLLATE=utf8mb3_general_ci;
+
+-- ---------------------------------------------------------------------
+-- Saved copies of cup draws (Knockout Cup: cup_slug 'knockout'; the
+-- individual cups: their comp_draws.cup_slug), written as JSON before a
+-- draw is redrawn, deleted or replaced by a restore, so the Cups tab can
+-- put it back. reason: 'redraw', 'delete' or 'restore'.
+-- ---------------------------------------------------------------------
+
+CREATE TABLE `cup_draw_archive` (
+  `archive_id` int(11) NOT NULL AUTO_INCREMENT,
+  `cup_slug` varchar(40) NOT NULL,
+  `division` varchar(20) NOT NULL,
+  `reason` varchar(20) NOT NULL,
+  `match_count` int(11) NOT NULL DEFAULT 0,
+  `played_count` int(11) NOT NULL DEFAULT 0,
+  `summary` text DEFAULT NULL,
+  `data` longtext NOT NULL,
+  `archived_by_admin_id` int(11) DEFAULT NULL,
+  `archived_by_name` varchar(50) DEFAULT NULL,
+  `archived_at` timestamp NOT NULL DEFAULT current_timestamp(),
+  `restored_at` datetime DEFAULT NULL,
+  `restored_by_name` varchar(50) DEFAULT NULL,
+  PRIMARY KEY (`archive_id`),
+  KEY `idx_cup_draw_archive_cup` (`cup_slug`, `division`, `archived_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3 COLLATE=utf8mb3_general_ci;
 
 -- ---------------------------------------------------------------------

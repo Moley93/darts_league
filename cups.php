@@ -2,8 +2,11 @@
 // cups.php - Individual cup competitions (3-2-1, Singles, Pairs, Good
 // Friday, Paul/Terry, Memorial and Cap/Sec Cups): random knockout draws
 // with first-round byes, an optional losers bracket for first-round
-// losers, and admin results. api.php requires this file and routes the
-// comp-draws and admin-comp-* endpoints here. Only functions live below.
+// losers, and admin results. Also the saved copies of cup draws, for these
+// cups and the team Knockout Cup, that a redraw, delete or restore leaves
+// behind. api.php requires this file and routes the comp-draws,
+// admin-comp-* and admin-cup-archive/-restore endpoints here. Only
+// functions live below.
 if (!defined('CDL_API')) { http_response_code(404); exit; }
 
 // =====================================================================
@@ -835,6 +838,230 @@ function compClearResult($m) {
 }
 
 // =====================================================================
+// Saved copies of draws (cup_draw_archive). Before a draw is redrawn,
+// deleted or replaced by a restore, every row of it is saved as JSON so
+// the Cups tab can put it back. The individual cups below, and the team
+// Knockout Cup in api.php (cup_slug 'knockout'), both use these.
+// =====================================================================
+
+function cupArchiveReady() {
+    return schemaHas('cup_draw_archive');
+}
+
+// Every row of $table whose $column is one of $ids, as stored. Table and
+// column names are the code's own, never the request's.
+function cupRowsWhereIn($table, $column, $ids) {
+    global $pdo;
+    $ids = array_values(array_unique(array_map('intval', $ids)));
+    $rows = [];
+    foreach (array_chunk($ids, 500) as $chunk) {
+        $marks = implode(', ', array_fill(0, count($chunk), '?'));
+        $stmt = $pdo->prepare("SELECT * FROM `$table` WHERE `$column` IN ($marks)");
+        $stmt->execute($chunk);
+        foreach ($stmt->fetchAll() as $row) $rows[] = $row;
+    }
+    return $rows;
+}
+
+// The ids out of $ids that are still in $table, as array keys.
+function cupExistingIds($table, $column, $ids) {
+    $found = [];
+    foreach (cupRowsWhereIn($table, $column, $ids) as $row) $found[(int)$row[$column]] = true;
+    return $found;
+}
+
+// Inserts saved row $row into $table without its old primary key $pk and
+// returns the new id. The column names come from the saved copy, so each
+// must be a plain name.
+function cupInsertRow($table, $row, $pk) {
+    global $pdo;
+    unset($row[$pk]);
+    $cols = [];
+    $vals = [];
+    foreach ($row as $col => $val) {
+        if (!is_string($col) || !preg_match('/^[a-z][a-z0-9_]{0,63}$/i', $col) || is_array($val)) {
+            throw new RuntimeException("the saved copy of $table is damaged");
+        }
+        $cols[] = "`$col`";
+        $vals[] = is_bool($val) ? (int)$val : $val;
+    }
+    $marks = implode(', ', array_fill(0, count($cols), '?'));
+    $pdo->prepare("INSERT INTO `$table` (" . implode(', ', $cols) . ") VALUES ($marks)")->execute($vals);
+    return (int)$pdo->lastInsertId();
+}
+
+// An admin's username, for the list of saved copies.
+function cupAdminName($adminId) {
+    global $pdo;
+    $stmt = $pdo->prepare('SELECT username FROM admins WHERE admin_id = ?');
+    $stmt->execute([$adminId]);
+    $name = $stmt->fetchColumn();
+    return $name === false ? null : compClip((string)$name, 50);
+}
+
+// Saves a copy. $data: the rows; $summary: the matches in words for the
+// list, as [['round' => ..., 'lines' => [...]], ...]. A copy that can't be
+// written stops the redraw or delete, as the transaction rolls back.
+function cupArchiveWrite($cupSlug, $division, $reason, $data, $matchCount, $playedCount, $summary, $adminId) {
+    global $pdo;
+    $json = json_encode($data, JSON_INVALID_UTF8_SUBSTITUTE);
+    if ($json === false) throw new RuntimeException('the draw could not be saved before replacing it (' . json_last_error_msg() . ')');
+    $pdo->prepare('INSERT INTO cup_draw_archive (cup_slug, division, reason, match_count, played_count, summary, data,
+                                                 archived_by_admin_id, archived_by_name)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$cupSlug, $division, $reason, $matchCount, $playedCount,
+                   json_encode($summary, JSON_INVALID_UTF8_SUBSTITUTE), $json, $adminId, cupAdminName($adminId)]);
+}
+
+// Locks the draw for a cup and division, if there is one, before anything
+// is read: see compLockDraw().
+function compLockCupDivision($cup, $division) {
+    global $pdo;
+    $pdo->prepare('UPDATE comp_draws SET best_of = best_of WHERE cup_slug = ? AND division = ?')->execute([$cup, $division]);
+}
+
+// Results recorded in draw $drawId: decided matches that are not byes.
+function compPlayedCount($drawId) {
+    global $pdo;
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM comp_matches WHERE draw_id = ? AND is_bye = 0 AND winner_entry_id IS NOT NULL');
+    $stmt->execute([$drawId]);
+    return (int)$stmt->fetchColumn();
+}
+
+// Refuses to redraw or delete ($verb) a draw that has results. Code 423
+// marks it for the response.
+function compGuardUnplayed($drawId, $verb) {
+    $played = compPlayedCount($drawId);
+    if ($played === 0) return;
+    $results = $played === 1 ? '1 result' : "$played results";
+    throw new DomainException("This draw has $results, so it can't be $verb: that would wipe them. "
+        . 'If it really must go, press Undo on those results first (latest round first), then try again.', 423);
+}
+
+// Draw $drawId's main bracket in words, round by round, for the list of
+// saved copies.
+function compArchiveSummary($drawId) {
+    global $pdo;
+    $stmt = $pdo->prepare('SELECT entry_id, name FROM comp_entries WHERE draw_id = ?');
+    $stmt->execute([$drawId]);
+    $names = [];
+    foreach ($stmt->fetchAll() as $e) $names[(int)$e['entry_id']] = $e['name'];
+    $stmt = $pdo->prepare("SELECT round_no, home_entry_id, away_entry_id, winner_entry_id, home_score, away_score, is_bye
+                           FROM comp_matches WHERE draw_id = ? AND bracket = 'main' ORDER BY round_no, match_no");
+    $stmt->execute([$drawId]);
+    $matches = $stmt->fetchAll();
+    $size = 2 * count(array_filter($matches, fn($m) => (int)$m['round_no'] === 1));
+    $rounds = [];
+    foreach ($matches as $m) {
+        $home = $m['home_entry_id'] !== null ? ($names[(int)$m['home_entry_id']] ?? '?') : null;
+        $away = $m['away_entry_id'] !== null ? ($names[(int)$m['away_entry_id']] ?? '?') : null;
+        if ($home === null && $away === null) continue;
+        if ((int)$m['is_bye'] === 1) {
+            $line = ($home ?? $away) . ': bye';
+        } elseif ($m['winner_entry_id'] !== null) {
+            $winner = $names[(int)$m['winner_entry_id']] ?? '?';
+            $line = $m['home_score'] !== null
+                ? "$home " . (int)$m['home_score'] . '-' . (int)$m['away_score'] . " $away"
+                : "$home v $away: $winner won";
+        } else {
+            $line = ($home ?? 'to be decided') . ' v ' . ($away ?? 'to be decided');
+        }
+        $round = compRoundName(max($size, 2), (int)$m['round_no']);
+        if (!isset($rounds[$round])) $rounds[$round] = [];
+        $rounds[$round][] = $line;
+    }
+    $out = [];
+    foreach ($rounds as $round => $lines) $out[] = ['round' => $round, 'lines' => $lines];
+    return $out;
+}
+
+// Saves draw $drawId (locked by the caller) to cup_draw_archive. False
+// when the archive table hasn't been made yet.
+function compArchiveDraw($drawId, $reason, $adminId) {
+    global $pdo;
+    if (!cupArchiveReady()) return false;
+    $draws = cupRowsWhereIn('comp_draws', 'draw_id', [$drawId]);
+    if (!$draws) return false;
+    $entries = cupRowsWhereIn('comp_entries', 'draw_id', [$drawId]);
+    $entryIds = array_map(fn($e) => (int)$e['entry_id'], $entries);
+    $matches = cupRowsWhereIn('comp_matches', 'draw_id', [$drawId]);
+    $data = ['kind' => 'comp', 'version' => 1, 'tables' => [
+        'comp_draws'         => $draws,
+        'comp_entries'       => $entries,
+        'comp_entry_players' => cupRowsWhereIn('comp_entry_players', 'entry_id', $entryIds),
+        'comp_matches'       => $matches,
+    ]];
+    cupArchiveWrite($draws[0]['cup_slug'], $draws[0]['division'], $reason, $data, count($matches),
+                    compPlayedCount($drawId), compArchiveSummary($drawId), $adminId);
+    return true;
+}
+
+// Puts a saved draw ($data from compArchiveDraw()) back as its cup and
+// division's draw, inside the caller's transaction, and returns its new
+// draw_id. The draw there now is saved first. Rows get new ids and every
+// link between them is rewritten to match; a player deleted since keeps
+// their name, as the foreign key's ON DELETE SET NULL would have done.
+function compRestoreDraw($data, $adminId) {
+    global $pdo;
+    $t = is_array($data['tables'] ?? null) ? $data['tables'] : [];
+    $draw = $t['comp_draws'][0] ?? null;
+    if (!is_array($draw) || !isset($draw['cup_slug'], $draw['division'])) throw new DomainException('This saved copy has no draw in it.');
+    $cup = (string)$draw['cup_slug'];
+    $division = (string)$draw['division'];
+    if (compCupName($cup) === null || !array_key_exists($division, compDivisions())) {
+        throw new DomainException('That saved copy is for a cup or division that no longer exists.');
+    }
+    compLockCupDivision($cup, $division);
+    $existing = compFindDrawId($cup, $division);
+    if ($existing !== null) {
+        compArchiveDraw($existing, 'restore', $adminId);
+        compDeleteDrawRows($existing);
+    }
+
+    $creator = (int)($draw['created_by_admin_id'] ?? 0);
+    if (!isset(cupExistingIds('admins', 'admin_id', [$creator])[$creator])) $draw['created_by_admin_id'] = null;
+    $drawId = cupInsertRow('comp_draws', $draw, 'draw_id');
+
+    $entryMap = [];
+    foreach ((is_array($t['comp_entries'] ?? null) ? $t['comp_entries'] : []) as $e) {
+        $old = (int)$e['entry_id'];
+        $e['draw_id'] = $drawId;
+        $entryMap[$old] = cupInsertRow('comp_entries', $e, 'entry_id');
+    }
+    $players = is_array($t['comp_entry_players'] ?? null) ? $t['comp_entry_players'] : [];
+    $stillHere = cupExistingIds('players', 'player_id', array_filter(array_map(fn($p) => (int)($p['player_id'] ?? 0), $players)));
+    foreach ($players as $p) {
+        $entryId = $entryMap[(int)$p['entry_id']] ?? null;
+        if ($entryId === null) continue;
+        $p['entry_id'] = $entryId;
+        if (!empty($p['player_id']) && !isset($stillHere[(int)$p['player_id']])) $p['player_id'] = null;
+        cupInsertRow('comp_entry_players', $p, 'id');
+    }
+
+    $matchMap = [];
+    $links = [];
+    $entry = fn($id) => $id === null ? null : ($entryMap[(int)$id] ?? null);
+    foreach ((is_array($t['comp_matches'] ?? null) ? $t['comp_matches'] : []) as $m) {
+        $old = (int)$m['match_id'];
+        $links[$old] = [$m['next_match_id'] ?? null, $m['loser_next_match_id'] ?? null];
+        $m['draw_id'] = $drawId;
+        $m['home_entry_id'] = $entry($m['home_entry_id'] ?? null);
+        $m['away_entry_id'] = $entry($m['away_entry_id'] ?? null);
+        $m['winner_entry_id'] = $entry($m['winner_entry_id'] ?? null);
+        $m['next_match_id'] = null;
+        $m['loser_next_match_id'] = null;
+        $matchMap[$old] = cupInsertRow('comp_matches', $m, 'match_id');
+    }
+    $link = $pdo->prepare('UPDATE comp_matches SET next_match_id = ?, loser_next_match_id = ? WHERE match_id = ?');
+    $match = fn($id) => $id === null ? null : ($matchMap[(int)$id] ?? null);
+    foreach ($links as $old => [$next, $loserNext]) {
+        if ($next === null && $loserNext === null) continue;
+        $link->execute([$match($next), $match($loserNext), $matchMap[$old]]);
+    }
+    return $drawId;
+}
+
+// =====================================================================
 // Endpoints
 // =====================================================================
 
@@ -859,7 +1086,8 @@ function compListDraws() {
 }
 
 // POST admin-comp-draw: makes the draw for a cup and division, or with
-// replace: true remakes it (the old draw and its results are deleted).
+// replace: true remakes it. A draw with results is never remade; one
+// without is saved to cup_draw_archive first, then deleted.
 function compAdminDraw() {
     $adminId = requireAdmin();
     compRequireSchema();
@@ -867,17 +1095,20 @@ function compAdminDraw() {
     if (!is_array($body)) $body = [];
     $out = compTransaction(function () use ($body, $adminId) {
         $req = compParseDrawRequest($body);
-        $entries = compResolveEntries($req['entries'], $req['division']);
+        // The draw row first, before any read (see compLockDraw()): result
+        // changes take it too, so a redraw and a result on the same draw
+        // queue instead of deadlocking, and the check below sees the result.
+        compLockCupDivision($req['cup'], $req['division']);
         $existing = compFindDrawId($req['cup'], $req['division']);
+        $entries = compResolveEntries($req['entries'], $req['division']);
         if ($existing !== null) {
             if (!$req['replace']) {
                 // Code 409 marks "already exists" for the response below.
                 throw new DomainException('The ' . compCupName($req['cup']) . ' already has a '
                     . compDivisions()[$req['division']] . ' draw. Use Redraw to replace it.', 409);
             }
-            // The draw row first, as result changes take it, so a redraw
-            // and a result on the same draw queue instead of deadlocking.
-            compLockDraw($existing);
+            compGuardUnplayed($existing, 'redrawn');
+            compArchiveDraw($existing, 'redraw', $adminId);
             compDeleteDrawRows($existing);
         }
         return compFetchDraw(compInsertDraw($req, $entries, $adminId));
@@ -885,6 +1116,7 @@ function compAdminDraw() {
     if (!$out['ok']) {
         $res = ['success' => false];
         if ($out['code'] === 409) $res['exists'] = true;
+        if ($out['code'] === 423) $res['locked'] = true;
         $res['error'] = $out['error'];
         returnJson($res);
     }
@@ -929,20 +1161,92 @@ function compAdminClearResult() {
     returnJson(['success' => true, 'draw' => $out['value']]);
 }
 
-// POST admin-comp-delete-draw {draw_id}: deletes a draw and all its results.
+// POST admin-comp-delete-draw {draw_id}: deletes a draw that has no
+// results yet, after saving it to cup_draw_archive.
 function compAdminDeleteDraw() {
-    requireAdmin();
+    $adminId = requireAdmin();
     compRequireSchema();
     $body = readJsonBody();
     if (!is_array($body)) $body = [];
     $drawId = compInt($body['draw_id'] ?? null);
-    $out = compTransaction(function () use ($drawId) {
+    $out = compTransaction(function () use ($drawId, $adminId) {
         if ($drawId === null || !compLockDraw($drawId)) {
             throw new DomainException('That draw no longer exists. Refresh the page and try again.');
         }
+        compGuardUnplayed($drawId, 'deleted');
+        $archived = compArchiveDraw($drawId, 'delete', $adminId);
         compDeleteDrawRows($drawId);
-        return null;
+        return $archived;
     }, 'Could not delete the draw');
+    if (!$out['ok']) returnJson(['success' => false, 'locked' => $out['code'] === 423, 'error' => $out['error']]);
+    returnJson(['success' => true, 'archived' => $out['value']]);
+}
+
+// GET admin-cup-archive: the saved copies of cup draws, newest first, each
+// with its matches in words (not the saved rows themselves).
+function cupAdminListArchive() {
+    global $pdo;
+    requireAdmin();
+    if (!cupArchiveReady()) returnJson(['success' => true, 'ready' => false, 'copies' => []]);
+    $stmt = $pdo->query('SELECT archive_id, cup_slug, division, reason, match_count, played_count, summary,
+                                archived_by_name, archived_at, restored_at, restored_by_name
+                         FROM cup_draw_archive ORDER BY archive_id DESC LIMIT 100');
+    $copies = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $summary = json_decode((string)$row['summary'], true);
+        $copies[] = [
+            'archive_id'       => (int)$row['archive_id'],
+            'cup_slug'         => $row['cup_slug'],
+            'cup_name'         => $row['cup_slug'] === 'knockout' ? 'Knockout Cup' : (compCupName($row['cup_slug']) ?? $row['cup_slug']),
+            'division'         => $row['division'],
+            'division_label'   => compDivisions()[$row['division']] ?? $row['division'],
+            'reason'           => $row['reason'],
+            'match_count'      => (int)$row['match_count'],
+            'played_count'     => (int)$row['played_count'],
+            'summary'          => is_array($summary) ? $summary : [],
+            'archived_by_name' => $row['archived_by_name'],
+            'archived_at'      => $row['archived_at'],
+            'restored_at'      => $row['restored_at'],
+            'restored_by_name' => $row['restored_by_name'],
+        ];
+    }
+    returnJson(['success' => true, 'ready' => true, 'copies' => $copies]);
+}
+
+// POST admin-cup-restore {archive_id}: puts a saved draw back as its cup
+// and division's draw. Whatever draw is there now, results and all, is
+// saved first, so the restore can be undone the same way.
+function cupAdminRestore() {
+    global $pdo;
+    $adminId = requireAdmin();
+    if (!cupArchiveReady()) {
+        returnJson(['success' => false, 'error' => 'Database not upgraded yet: run db/2026-add-cup-draw-archive.sql in phpMyAdmin first.']);
+    }
+    $body = readJsonBody();
+    $archiveId = compInt(is_array($body) ? ($body['archive_id'] ?? null) : null);
+    // Read before the transaction, so the restore's lock comes first in it.
+    $stmt = $pdo->prepare('SELECT cup_slug, division, data FROM cup_draw_archive WHERE archive_id = ?');
+    $stmt->execute([$archiveId ?? 0]);
+    $row = $stmt->fetch();
+    if (!$row) returnJson(['success' => false, 'error' => 'That saved copy no longer exists. Refresh the page and try again.']);
+    $knockout = $row['cup_slug'] === 'knockout';
+    if (!$knockout) compRequireSchema();
+    $data = json_decode((string)$row['data'], true);
+    if (!is_array($data)) returnJson(['success' => false, 'error' => 'That saved copy could not be read, so it cannot be put back.']);
+
+    $out = compTransaction(function () use ($data, $row, $knockout, $adminId, $archiveId) {
+        global $pdo;
+        if ($knockout) {
+            if (!in_array($row['division'], ['premier', 'a'], true)) throw new DomainException('That saved copy is for an unknown division.');
+            knockoutRestoreDraw($data, $row['division'], $adminId);
+            $draw = null;
+        } else {
+            $draw = compFetchDraw(compRestoreDraw($data, $adminId));
+        }
+        $pdo->prepare('UPDATE cup_draw_archive SET restored_at = ?, restored_by_name = ? WHERE archive_id = ?')
+            ->execute([date('Y-m-d H:i:s'), cupAdminName($adminId), $archiveId]);
+        return $draw;
+    }, 'Could not put the draw back');
     if (!$out['ok']) returnJson(['success' => false, 'error' => $out['error']]);
-    returnJson(['success' => true]);
+    returnJson(['success' => true, 'cup_slug' => $row['cup_slug'], 'division' => $row['division'], 'draw' => $out['value']]);
 }

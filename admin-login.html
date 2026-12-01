@@ -628,6 +628,129 @@
         body.page-admin-login .cups-bracket {
             margin-top: 0.5rem;
         }
+
+        /* Cups: Knockout Cup draw buttons, and the draw set by hand */
+        body.page-admin-login .cups-ko-buttons {
+            display: grid;
+            grid-gap: 0.5rem;
+            gap: 0.5rem;
+        }
+        body.page-admin-login .cups-ko-lock {
+            margin-top: 0.5rem;
+            color: var(--color-text);
+            font-weight: 600;
+        }
+        body.page-admin-login .cups-ko-manual {
+            margin-top: 1.25rem;
+            padding-top: 1rem;
+            border-top: 1px solid var(--color-divider);
+        }
+        body.page-admin-login .cups-ko-manual-title {
+            margin-bottom: 0.5rem;
+            color: var(--color-heading);
+            font-size: var(--text-lg, 1.125rem);
+            font-weight: 700;
+        }
+        body.page-admin-login .cups-ko-form-intro {
+            margin-bottom: 1rem;
+        }
+        body.page-admin-login .cups-ko-rows {
+            margin: 0 0 1rem;
+            padding: 0;
+            list-style: none;
+        }
+        body.page-admin-login .cups-ko-row {
+            padding: 0.75rem 0 1rem;
+            border-bottom: 1px solid var(--color-divider);
+        }
+        body.page-admin-login .cups-ko-row-name {
+            color: var(--color-heading);
+            font-weight: 700;
+        }
+        body.page-admin-login .cups-ko-teams {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+            grid-gap: 0 0.5rem;
+            gap: 0 0.5rem;
+            align-items: center;
+        }
+        body.page-admin-login .cups-ko-v {
+            margin-top: 0.375rem;
+            color: var(--color-text-muted);
+        }
+        body.page-admin-login .cups-ko-scores {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            margin-top: 0.5rem;
+            color: var(--color-text-muted);
+            font-size: var(--text-sm);
+        }
+        body.page-admin-login .cups-ko-scores > * {
+            margin-right: 0.5rem;
+        }
+        body.page-admin-login .cups-input.cups-ko-score {
+            display: inline-block;
+            width: 4.5rem;
+            min-height: var(--tap-min, 2.75rem);
+            margin-top: 0;
+            padding: 0.375rem 0.5rem;
+            text-align: center;
+        }
+
+        /* Cups: saved draws */
+        body.page-admin-login .cups-archive {
+            margin-top: 2rem;
+            padding: 1rem var(--card-pad) 1.25rem;
+            border: 1px solid var(--color-border);
+            border-radius: var(--radius-lg);
+            background: var(--color-surface);
+            box-shadow: var(--shadow-1);
+        }
+        body.page-admin-login .cups-archive-intro {
+            max-width: var(--container-prose);
+            margin: 0.25rem 0 0.75rem;
+            color: var(--color-text-muted);
+        }
+        body.page-admin-login .cups-archive-list {
+            margin: 0;
+            padding: 0;
+            list-style: none;
+        }
+        body.page-admin-login .cups-archive-item {
+            padding: 0.875rem 0;
+            border-top: 1px solid var(--color-divider);
+        }
+        body.page-admin-login .cups-archive-head {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: flex-start;
+            justify-content: space-between;
+        }
+        body.page-admin-login .cups-archive-text {
+            flex: 1 1 16rem;
+            margin: 0 1rem 0.5rem 0;
+        }
+        body.page-admin-login .cups-archive-title {
+            color: var(--color-heading);
+            font-weight: 700;
+        }
+        body.page-admin-login .cups-archive-details summary {
+            min-height: var(--tap-min, 2.75rem);
+            padding: 0.5rem 0;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        body.page-admin-login .cups-archive-round {
+            margin-top: 0.5rem;
+            font-size: var(--text-sm);
+            font-weight: 700;
+        }
+        body.page-admin-login .cups-archive-lines {
+            margin: 0.25rem 0 0;
+            padding-left: 1.25rem;
+            font-size: var(--text-sm);
+        }
     </style>
     <script src="site.js?v=1" defer></script>
 </head>
@@ -1035,23 +1158,32 @@
                          finds these elements by id. -->
                     <div id="cupsKnockout">
                         <div class="notice notice--warning cups-ko-intro">
-                            <p class="notice__title">A new draw wipes the old one</p>
-                            <p>Making a draw for a division deletes every Knockout Cup match in that division, with its games, 180s and high finishes, and draws a new first round at random. The later rounds start empty and fill in as captains send their results. The draw is the next size up from the number of teams (2, 4, 8, 16, 32 or 64): the spare places are first-round byes, and a team drawn against a bye goes straight through.</p>
+                            <p class="notice__title">Once a match is played, the draw is locked</p>
+                            <p>Making a draw for a division replaces every Knockout Cup match in that division and draws a new first round at random. The later rounds start empty and fill in as captains send their results. As soon as one match has a result, the division's draw can't be made again: if it really must be, delete the results first on the Match results tab. A draw that is replaced is kept under Saved draws below, so it can be put back.</p>
+                            <p>The draw is the next size up from the number of teams (2, 4, 8, 16, 32 or 64): the spare places are first-round byes, and a team drawn against a bye goes straight through. To copy a draw made somewhere else, or set up one that was lost, use Set the draw by hand.</p>
                         </div>
                         <p class="cups-ko-link"><a class="icon-link" href="knockoutcup.html" target="_blank" rel="noopener"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 4h6v6M20 4l-9 9M18 14v5.25H4.75V6H10"/></svg>Open the Knockout Cup page<span class="visually-hidden"> (opens in a new tab)</span></a></p>
                         <div class="cups-panels">
                             <section class="cups-ko-panel" aria-labelledby="koPremier-title">
                                 <h3 class="cups-panel-title" id="koPremier-title">Premier Division</h3>
                                 <div class="cups-ko-preview" id="drawPremierPreview">Loading the preview...</div>
-                                <button type="button" id="drawPremierBtn" class="btn btn--block">Make the Premier Division draw</button>
+                                <div class="cups-ko-buttons">
+                                    <button type="button" id="drawPremierBtn" class="btn btn--block">Make the Premier Division draw</button>
+                                    <button type="button" class="btn btn--secondary btn--block" data-cups-act="ko-manual" data-division="premier">Set the draw by hand</button>
+                                </div>
                                 <div class="auth-msg" id="drawPremierStatus" aria-live="polite"></div>
+                                <div class="cups-ko-manual" id="manualPremier" hidden></div>
                                 <div id="bracketStatusPremier" class="cups-ko-status"></div>
                             </section>
                             <section class="cups-ko-panel" aria-labelledby="koA-title">
                                 <h3 class="cups-panel-title" id="koA-title">A Division</h3>
                                 <div class="cups-ko-preview" id="drawAPreview">Loading the preview...</div>
-                                <button type="button" id="drawABtn" class="btn btn--block">Make the A Division draw</button>
+                                <div class="cups-ko-buttons">
+                                    <button type="button" id="drawABtn" class="btn btn--block">Make the A Division draw</button>
+                                    <button type="button" class="btn btn--secondary btn--block" data-cups-act="ko-manual" data-division="a">Set the draw by hand</button>
+                                </div>
                                 <div class="auth-msg" id="drawAStatus" aria-live="polite"></div>
+                                <div class="cups-ko-manual" id="manualA" hidden></div>
                                 <div id="bracketStatusA" class="cups-ko-status"></div>
                             </section>
                         </div>
@@ -1059,6 +1191,14 @@
 
                     <p id="cupsIntro" class="cups-intro" hidden>Draws for the 3-2-1, Singles, Pairs, Good Friday, Paul/Terry, Memorial and Cap/Sec Cups. Each cup can have a Premier Division, an A Division and a Combined draw at the same time. To record a result, press the winner's name in the draw: they go straight into the next round, and the cup's own page shows the result.</p>
                     <div id="cupsPanels" class="cups-panels"></div>
+
+                    <!-- Saved copies of the chosen cup's draws (cup_draw_archive) -->
+                    <section class="cups-archive" id="cupsArchive" aria-labelledby="cupsArchive-title">
+                        <h3 class="cups-panel-title" id="cupsArchive-title">Saved draws</h3>
+                        <p class="cups-archive-intro" id="cupsArchiveIntro">Loading the saved draws...</p>
+                        <div id="cupsArchiveMsg" class="auth-msg" aria-live="polite"></div>
+                        <ul class="cups-archive-list" id="cupsArchiveList" role="list"></ul>
+                    </section>
                 </section>
 
                 <!-- ANNOUNCEMENTS -->
@@ -1213,7 +1353,7 @@
                             <li>the <strong>league table</strong></li>
                             <li>all <strong>player requests</strong> (waiting, approved and denied)</li>
                             <li>all <strong>points adjustments</strong> (forfeit deductions and bonus or penalty points)</li>
-                            <li>all <strong>cup competition draws</strong> (3-2-1, Singles, Pairs, Good Friday, Paul/Terry, Memorial and Cap/Sec Cups)</li>
+                            <li>all <strong>cup competition draws</strong> (3-2-1, Singles, Pairs, Good Friday, Paul/Terry, Memorial and Cap/Sec Cups), and the saved copies of old cup draws</li>
                         </ul>
                         <p>Your admin login and the league announcements are kept. Afterwards you add every team and player again, and make new cup draws.</p>
                         <p><strong>There is no undo.</strong> You are asked twice before anything is deleted.</p>
@@ -2637,6 +2777,39 @@ async function deleteVenue(id, btn) {
 
 // ============== Cup Draw (the team Knockout Cup) ==============
 
+// Per division: the bracket from cup-bracket ({ matches, played } or null
+// while unknown) and whether the preview says a draw can be made. Together
+// they decide what the draw buttons say and whether they work.
+const koState = { premier: null, a: null };
+const koSupported = { premier: true, a: true };
+
+function koDrawBtn(division) { return document.getElementById(division === 'premier' ? 'drawPremierBtn' : 'drawABtn'); }
+function koStatusId(division) { return division === 'premier' ? 'drawPremierStatus' : 'drawAStatus'; }
+function koManualBox(division) { return document.getElementById(division === 'premier' ? 'manualPremier' : 'manualA'); }
+// A side is a bye when it is empty or a team named "Bye", as in api.php.
+function koByeSide(id, name) { return !id || /bye/i.test(String(name || '')); }
+function koIsBye(m) { return koByeSide(m.home_team_id, m.home_team) || koByeSide(m.away_team_id, m.away_team); }
+function koPlayed(matches) { return matches.filter(m => m.status === 'completed' && !koIsBye(m)).length; }
+function koLockedText(division, played) {
+    return `The ${divisionName(division)} draw has ${plural(played, 'result', 'results')}, so it can't be made again: that would wipe them. `
+        + 'If it really must be, delete those results first on the Match results tab (latest round first).';
+}
+
+// Draw buttons: "Make" with no draw, "Redraw" with one that has no
+// results, and locked once a match is played. The server checks again.
+function koApplyLock(division) {
+    const st = koState[division];
+    const locked = !!(st && st.played > 0);
+    const hasDraw = !!(st && st.matches.length);
+    const btn = koDrawBtn(division);
+    if (btn) {
+        btn.textContent = locked ? 'Draw locked: matches played' : hasDraw ? 'Redraw the ' + divisionName(division) : 'Make the ' + divisionName(division) + ' draw';
+        btn.disabled = locked || !koSupported[division];
+    }
+    const manual = document.querySelector('#cupsKnockout [data-cups-act="ko-manual"][data-division="' + division + '"]');
+    if (manual) manual.disabled = locked || !koSupported[division];
+}
+
 async function loadBracketStatus(division) {
     const targetId = division === 'premier' ? 'bracketStatusPremier' : 'bracketStatusA';
     const target = document.getElementById(targetId);
@@ -2650,11 +2823,15 @@ async function loadBracketStatus(division) {
     }
     if (!data || typeof data !== 'object' || (!data.success && data.error)) {
         target.innerHTML = '<p class="cups-ko-error">Sorry, the draw could not be loaded just now. Press Refresh to try again.</p>';
+        koState[division] = null;
+        koApplyLock(division);
         cupsSetKnockoutLive(division, false);
         return;
     }
     if (!data.success || !Array.isArray(data.matches) || data.matches.length === 0) {
         target.innerHTML = '<p><strong>The draw:</strong> no draw yet.</p>';
+        koState[division] = { matches: [], played: 0 };
+        koApplyLock(division);
         cupsSetKnockoutLive(division, false);
         return;
     }
@@ -2670,9 +2847,13 @@ async function loadBracketStatus(division) {
         else if (m.status === 'scheduled') scheduled++;
         else pending++;
     });
+    const played = koPlayed(data.matches);
+    koState[division] = { matches: data.matches, played };
+    koApplyLock(division);
     const rows = order.map(r => '<li><strong>' + escapeHtml(r) + ':</strong> ' + byRound[r].completed + ' of ' + byRound[r].total + ' played</li>').join('');
     target.innerHTML = '<p><strong>The draw:</strong> ' + plural(data.matches.length, 'match', 'matches') + '. ' + completed + ' played, '
-        + scheduled + ' ready to play, ' + pending + ' waiting for earlier rounds.</p><ul>' + rows + '</ul>';
+        + scheduled + ' ready to play, ' + pending + ' waiting for earlier rounds.</p><ul>' + rows + '</ul>'
+        + (played ? '<p class="cups-ko-lock">' + escapeHtml(koLockedText(division, played)) + '</p>' : '');
     cupsSetKnockoutLive(division, completed < data.matches.length);
 }
 
@@ -2682,7 +2863,6 @@ async function loadBracketStatus(division) {
 // teams change, and re-run after each draw.
 async function loadDrawPreview(division) {
     const previewEl = document.getElementById(division === 'premier' ? 'drawPremierPreview' : 'drawAPreview');
-    const buttonEl  = document.getElementById(division === 'premier' ? 'drawPremierBtn'     : 'drawABtn');
     if (!previewEl) return;
     const res = await apiCall('cup-draw-preview', {}, { division });
     if (!res.success) {
@@ -2692,12 +2872,12 @@ async function loadDrawPreview(division) {
         return;
     }
     const teams = '<strong>' + plural(Number(res.team_count) || 0, 'team', 'teams') + '</strong>';
+    koSupported[division] = !!res.supported;
+    koApplyLock(division);
     if (!res.supported) {
         previewEl.innerHTML = '<p class="cups-ko-error">' + teams + ': ' + escapeHtml(res.message) + '</p>';
-        if (buttonEl) buttonEl.disabled = true;
         return;
     }
-    if (buttonEl) buttonEl.disabled = false;
     const byeCount = Number(res.first_round_byes) || 0;
     const byes = byeCount > 0 ? plural(byeCount, 'first-round bye', 'first-round byes') : 'no byes';
     const rounds = (res.rounds || []).map(r => escapeHtml(r));
@@ -2705,29 +2885,372 @@ async function loadDrawPreview(division) {
         + (rounds.length ? ' Rounds: ' + listWords(rounds) + '.' : '') + '</p>';
 }
 
+// After a draw is made or put back: everything that shows it.
+function koReload(division) {
+    loadBracketStatus(division);
+    loadDrawPreview(division);
+    loadMatches();
+    cupsArchiveLoad();
+}
+
+// What a draw's reply says about the draw it replaced.
+function koReplacedText(res) {
+    if (!res.replaced) return '';
+    return res.archived ? ' The old draw is kept under Saved draws.'
+        : ' No copy of the old draw was kept: run db/2026-add-cup-draw-archive.sql in phpMyAdmin so copies are kept from now on.';
+}
+
 const _drawing = {};
 async function performDraw(division) {
     const label = divisionName(division);
+    const statusId = koStatusId(division);
     if (_drawing[division]) return;
-    if (!confirm(`Make a new ${label} Knockout Cup draw?\n\nThis WIPES the ${label} Knockout Cup: every cup match in the division, with all its games, 180s and high finishes, is deleted. Then a new random draw is made.\n\nThe league table is NOT affected.`)) return;
-    const statusId = division === 'premier' ? 'drawPremierStatus' : 'drawAStatus';
+    const st = koState[division];
+    if (st && st.played > 0) { showMsg(statusId, koLockedText(division, st.played), 'error'); return; }
+    const hasDraw = !!(st && st.matches.length);
+    if (!confirm(hasDraw
+        ? `Redraw the ${label} Knockout Cup?\n\nNo match in the current draw has been played. It is replaced by a new random draw${cupsArchive.ready ? ', and kept under Saved draws in case it needs putting back' : ''}.`
+        : `Make the ${label} Knockout Cup draw?\n\nThe first round is drawn at random.`)) return;
     _drawing[division] = true;
     showMsg(statusId, 'Drawing...', 'info');
     const res = await apiCall('admin-cup-draw', { method: 'POST', body: JSON.stringify({ division }) });
     _drawing[division] = false;
     if (res.success) {
         const rounds = listWords(res.rounds || []);
-        showMsg(statusId, `Draw made: ${plural(Number(res.team_count) || 0, 'team', 'teams')} in a draw of ${res.bracket_size} places${rounds ? ' (' + rounds + ')' : ''}.`, 'success');
-        loadBracketStatus(division);
-        loadDrawPreview(division);
-        loadMatches();
+        showMsg(statusId, `Draw made: ${plural(Number(res.team_count) || 0, 'team', 'teams')} in a draw of ${res.bracket_size} places${rounds ? ' (' + rounds + ')' : ''}.` + koReplacedText(res), 'success');
+        koReload(division);
     } else {
         showMsg(statusId, failText(res, 'the draw could not be made'), 'error');
+        if (res.locked) loadBracketStatus(division);
     }
 }
 
 document.getElementById('drawPremierBtn').addEventListener('click', () => performDraw('premier'));
 document.getElementById('drawABtn').addEventListener('click', () => performDraw('a'));
+
+// ----- the draw set by hand -----
+// Every first-round match in draw order (the winners of matches 1 and 2 meet
+// next, then 3 and 4...), each team once, Bye in the spare places, and a
+// score for any match already played. Filled in from the current draw.
+
+const koManual = {};   // division -> { teams, size } while its form is open
+
+async function koOpenManual(division) {
+    const box = koManualBox(division);
+    if (!box || koManual[division] === null) return;
+    if (koManual[division]) { const first = box.querySelector('select'); if (first) first.focus(); return; }
+    const statusId = koStatusId(division);
+    const st = koState[division];
+    if (st && st.played > 0) { showMsg(statusId, koLockedText(division, st.played), 'error'); return; }
+    koManual[division] = null;   // loading
+    clearMsg(statusId);
+    box.hidden = false;
+    box.innerHTML = '<p>Loading the teams...</p>';
+    const res = await apiCall('cup-draw-preview', {}, { division });
+    if (!res.success || !res.supported) {
+        delete koManual[division];
+        box.hidden = true;
+        box.innerHTML = '';
+        showMsg(statusId, res.success ? res.message : failText(res, 'the teams could not be loaded'), 'error');
+        return;
+    }
+    const text = (a, b) => String(a || '').localeCompare(String(b || ''), 'en', { sensitivity: 'base' });
+    const teams = (res.teams || []).slice().sort((x, y) => text(x.team_name, y.team_name));
+    const size = Number(res.bracket_size);
+    koManual[division] = { teams, size };
+
+    // The current draw's first round, if it has one of the right size.
+    const firstName = res.first_round_name;
+    const current = (st ? st.matches : []).filter(m => m.cup_round === firstName);
+    const prefill = current.length === size / 2 ? current : [];
+    const date = prefill.length && /^\d{4}-\d{2}-\d{2}/.test(prefill[0].match_date || '') ? String(prefill[0].match_date).slice(0, 10) : cupsToday();
+
+    const options = '<option value="">Choose a team</option><option value="bye">Bye (no team)</option>'
+        + teams.map(t => `<option value="${Number(t.team_id)}">${escapeHtml(t.team_name)}</option>`).join('');
+    let rows = '';
+    for (let i = 0; i < size / 2; i++) {
+        const n = i + 1;
+        rows += `<li class="cups-ko-row">
+            <span class="cups-ko-row-name">Match ${n}</span>
+            <div class="cups-ko-teams">
+                <select class="cups-input cups-ko-team" data-side="home" aria-label="Match ${n}: home team">${options}</select>
+                <span class="cups-ko-v" aria-hidden="true">v</span>
+                <select class="cups-input cups-ko-team" data-side="away" aria-label="Match ${n}: away team">${options}</select>
+            </div>
+            <div class="cups-ko-scores">
+                <span>Already played? Games won:</span>
+                <input type="number" class="cups-input cups-ko-score" data-side="home" min="0" max="5" step="1" inputmode="numeric" aria-label="Match ${n}: home team's games">
+                <span aria-hidden="true">to</span>
+                <input type="number" class="cups-input cups-ko-score" data-side="away" min="0" max="5" step="1" inputmode="numeric" aria-label="Match ${n}: away team's games">
+            </div>
+        </li>`;
+    }
+    box.innerHTML = `
+        <form class="cups-ko-form" data-division="${escapeHtml(division)}" novalidate>
+            <h4 class="cups-ko-manual-title">Set the ${escapeHtml(divisionName(division))} draw by hand</h4>
+            <p class="cups-ko-form-intro">Put every team in its first-round match, in draw order: the winners of matches 1 and 2 meet in the next round, then 3 and 4, and so on. The home team is the one drawn first. Choose Bye where a team goes straight through. If a match has already been played, type the games each team won: the winner goes into the next round, and either captain can still send the full scorecard later.</p>
+            <div class="cups-field">
+                <label class="cups-field-label">First-round date
+                    <input type="date" name="date" class="cups-input cups-date" value="${escapeHtml(date)}">
+                </label>
+            </div>
+            <ol class="cups-ko-rows" role="list">${rows}</ol>
+            <div class="cups-summary" aria-live="polite"></div>
+            <div class="cups-form-actions">
+                <button type="button" class="btn" data-cups-act="ko-manual-submit">Make this draw</button>
+                <button type="button" class="btn btn--secondary" data-cups-act="ko-manual-cancel">Cancel</button>
+            </div>
+        </form>`;
+    const form = box.querySelector('form');
+    const rowEls = form.querySelectorAll('.cups-ko-row');
+    prefill.forEach((m, i) => {
+        const row = rowEls[i];
+        const sel = row.querySelectorAll('select');
+        sel[0].value = m.home_team_id ? String(m.home_team_id) : 'bye';
+        sel[1].value = m.away_team_id ? String(m.away_team_id) : 'bye';
+        if (m.status === 'completed' && !koIsBye(m)) {
+            const sc = row.querySelectorAll('.cups-ko-score');
+            sc[0].value = String(Number(m.home_score) || 0);
+            sc[1].value = String(Number(m.away_score) || 0);
+        }
+    });
+    koRefreshManual(form);
+    const first = form.querySelector('select');
+    if (first) first.focus();
+}
+
+function koCloseManual(division) {
+    const box = koManualBox(division);
+    delete koManual[division];
+    if (box) { box.hidden = true; box.innerHTML = ''; }
+}
+
+// The form as the request wants it, plus anything still wrong with it.
+function koReadManual(form) {
+    const division = form.dataset.division;
+    const info = koManual[division];
+    const byId = new Map(info.teams.map(t => [String(t.team_id), t]));
+    const used = new Set();
+    const matches = [];
+    let problem = '', byes = 0, results = 0;
+    const doubleByes = [];
+    form.querySelectorAll('.cups-ko-row').forEach((row, i) => {
+        const n = i + 1;
+        const [home, away] = Array.from(row.querySelectorAll('select')).map(s => s.value);
+        const [hs, as] = Array.from(row.querySelectorAll('.cups-ko-score')).map(s => s.value.trim());
+        const m = {};
+        [['home', home], ['away', away]].forEach(([side, v]) => {
+            if (!v) { if (!problem) problem = `Match ${n}: choose the ${side} team, or Bye.`; m[side] = null; return; }
+            if (v === 'bye') { m[side] = null; return; }
+            if (used.has(v) && !problem) problem = `${byId.get(v).team_name} is in the draw twice.`;
+            used.add(v);
+            m[side] = Number(v);
+        });
+        const homeBye = !home || home === 'bye' || /bye/i.test((byId.get(home) || {}).team_name || '');
+        const awayBye = !away || away === 'bye' || /bye/i.test((byId.get(away) || {}).team_name || '');
+        if (home && away) {
+            byes += (homeBye ? 1 : 0) + (awayBye ? 1 : 0);
+            if (homeBye && awayBye) doubleByes.push(n);
+        }
+        if (hs !== '' || as !== '') {
+            const h = Number(hs), a = Number(as);
+            if (hs === '' || as === '') { if (!problem) problem = `Match ${n}: type both scores, or neither.`; }
+            else if (homeBye || awayBye) { if (!problem) problem = `Match ${n} is a bye, so it has no score: clear the score boxes.`; }
+            else if (!Number.isInteger(h) || !Number.isInteger(a) || Math.max(h, a) !== 5 || Math.min(h, a) < 0 || Math.min(h, a) > 4) {
+                if (!problem) problem = `Match ${n}: the winner has 5 games and the loser 0 to 4.`;
+            } else {
+                m.home_score = h;
+                m.away_score = a;
+                results++;
+            }
+        }
+        matches.push(m);
+    });
+    if (!problem) {
+        const missing = info.teams.filter(t => !used.has(String(t.team_id))).map(t => t.team_name);
+        if (missing.length) problem = 'Not in the draw yet: ' + listWords(missing) + '.';
+    }
+    if (!problem && doubleByes.length && byes <= info.size - byes) {
+        problem = `Match ${listWords(doubleByes.map(String))} would be a bye against a bye. Put each bye against a team.`;
+    }
+    return { division, matches, results, problem, date: form.querySelector('input[name="date"]').value };
+}
+
+// A team picked in one place is greyed out in all the others; then re-check.
+function koRefreshManual(form) {
+    const selects = Array.from(form.querySelectorAll('.cups-ko-team'));
+    const owner = new Map();
+    selects.forEach(s => { if (s.value && s.value !== 'bye' && !owner.has(s.value)) owner.set(s.value, s); });
+    selects.forEach(s => {
+        for (let k = 0; k < s.options.length; k++) {
+            const o = s.options[k];
+            if (o.value && o.value !== 'bye') o.disabled = owner.has(o.value) && owner.get(o.value) !== s;
+        }
+    });
+    const f = koReadManual(form);
+    const info = koManual[f.division];
+    const box = form.querySelector('.cups-summary');
+    const teams = info.teams.length;
+    box.textContent = f.problem || `${info.size} places: ${plural(teams, 'team', 'teams')} and ${plural(info.size - teams, 'bye', 'byes')}`
+        + (f.results ? `, with ${plural(f.results, 'result', 'results')} already played.` : '.');
+    box.classList.toggle('cups-bad', !!f.problem);
+    form.querySelector('[data-cups-act="ko-manual-submit"]').disabled = !!f.problem || !!_drawing[f.division];
+    return f;
+}
+
+async function koSubmitManual(form) {
+    const f = koRefreshManual(form);
+    const division = f.division;
+    const label = divisionName(division);
+    if (f.problem || _drawing[division]) return;
+    const st = koState[division];
+    const hasDraw = !!(st && st.matches.length);
+    if (!confirm((hasDraw ? `Replace the ${label} Knockout Cup draw with this one?\n\nThe current draw ${cupsArchive.ready ? 'is kept under Saved draws' : 'is deleted'}.`
+            : `Make this ${label} Knockout Cup draw?`)
+        + (f.results ? `\n\n${plural(f.results, 'result goes', 'results go')} in, and the winners go into the next round.` : ''))) return;
+    const btn = form.querySelector('[data-cups-act="ko-manual-submit"]');
+    _drawing[division] = true;
+    btn.disabled = true;
+    btn.textContent = 'Saving...';
+    const body = { division, manual: true, matches: f.matches };
+    if (f.date) body.round1_date = f.date;
+    const res = await apiCall('admin-cup-draw', { method: 'POST', body: JSON.stringify(body) });
+    _drawing[division] = false;
+    btn.textContent = 'Make this draw';
+    btn.disabled = false;
+    if (res.success) {
+        koCloseManual(division);
+        showMsg(koStatusId(division), `Draw set by hand: ${plural(Number(res.team_count) || 0, 'team', 'teams')}`
+            + (res.results ? `, ${plural(Number(res.results), 'result', 'results')} entered.` : '.') + koReplacedText(res), 'success');
+        koReload(division);
+    } else {
+        showMsg(koStatusId(division), failText(res, 'the draw could not be made'), 'error');
+        if (res.locked) loadBracketStatus(division);
+    }
+}
+
+// ----- saved draws (cup_draw_archive) -----
+
+const cupsArchive = { loaded: false, ready: true, copies: [], error: '' };
+
+async function cupsArchiveLoad() {
+    const res = await apiCall('admin-cup-archive');
+    if (res.success) {
+        cupsArchive.loaded = true;
+        cupsArchive.ready = res.ready !== false;
+        cupsArchive.copies = Array.isArray(res.copies) ? res.copies : [];
+        cupsArchive.error = '';
+    } else {
+        cupsArchive.error = failText(res, 'the saved draws could not be loaded');
+    }
+    cupsArchiveRender();
+}
+
+function cupsArchiveReason(reason) {
+    if (reason === 'delete') return 'deleted';
+    if (reason === 'restore') return 'replaced when a saved draw was put back';
+    return 'replaced by a new draw';
+}
+
+// The chosen cup's saved draws, newest first.
+function cupsArchiveRender() {
+    const intro = document.getElementById('cupsArchiveIntro');
+    const list = document.getElementById('cupsArchiveList');
+    if (!intro || !list) return;
+    const knockout = cupsState.cup === cupsKnockoutSlug || !cupsIsCup(cupsState.cup);
+    const slug = knockout ? cupsKnockoutSlug : cupsState.cup;
+    const name = knockout ? 'Knockout Cup' : cupsCupName(slug);
+    if (cupsArchive.error && !cupsArchive.loaded) {
+        intro.textContent = cupsArchive.error;
+        list.innerHTML = '';
+        return;
+    }
+    if (!cupsArchive.loaded) { intro.textContent = 'Loading the saved draws...'; list.innerHTML = ''; return; }
+    if (!cupsArchive.ready) {
+        intro.textContent = 'Run db/2026-add-cup-draw-archive.sql in phpMyAdmin to keep a copy of every cup draw that is replaced or deleted.';
+        list.innerHTML = '';
+        return;
+    }
+    const copies = cupsArchive.copies.filter(c => c.cup_slug === slug);
+    intro.textContent = copies.length
+        ? `Each time a ${name} draw is replaced or deleted, a copy is kept here, with who did it and when. Restore puts a copy back as that division's draw; the draw there now is kept here first, so you can always switch back.`
+        : `No saved ${name} draws yet. Each time one is replaced or deleted, a copy is kept here so it can be put back.`;
+    list.innerHTML = copies.map(c => {
+        const when = formatDateTime(c.archived_at);
+        const who = c.archived_by_name ? ' by ' + c.archived_by_name : '';
+        const restored = c.restored_at ? ` Put back ${formatDateTime(c.restored_at)}${c.restored_by_name ? ' by ' + c.restored_by_name : ''}.` : '';
+        const rounds = (c.summary || []).map(r => `<p class="cups-archive-round">${escapeHtml(r.round)}</p><ul class="cups-archive-lines">`
+            + (r.lines || []).map(l => `<li>${escapeHtml(l)}</li>`).join('') + '</ul>').join('');
+        return `<li class="cups-archive-item">
+            <div class="cups-archive-head">
+                <div class="cups-archive-text">
+                    <p class="cups-archive-title">${escapeHtml(c.division_label)}: ${escapeHtml(cupsArchiveReason(c.reason))}</p>
+                    <p class="cups-line">${escapeHtml(when + who)}. ${escapeHtml(plural(c.match_count, 'match', 'matches'))}, ${escapeHtml(String(c.played_count))} played.${escapeHtml(restored)}</p>
+                </div>
+                <button type="button" class="btn btn--secondary btn--sm" data-cups-act="restore" data-archive-id="${Number(c.archive_id)}" aria-label="Restore the ${escapeHtml(c.division_label)} draw saved ${escapeHtml(when)}">Restore</button>
+            </div>
+            ${rounds ? `<details class="cups-archive-details"><summary>Show the matches</summary>${rounds}</details>` : ''}
+        </li>`;
+    }).join('');
+}
+
+async function cupsRestore(btn) {
+    const id = Number(btn.dataset.archiveId);
+    const c = cupsArchive.copies.find(x => Number(x.archive_id) === id);
+    if (!c || btn.disabled) return;
+    const knockout = c.cup_slug === cupsKnockoutSlug;
+    const name = knockout ? 'Knockout Cup' : cupsCupName(c.cup_slug);
+    let now = '';
+    if (knockout) {
+        const st = koState[c.division];
+        if (st && st.matches.length) now = st.played ? ` (with ${plural(st.played, 'result', 'results')})` : ' (no results yet)';
+        else if (st) now = null;
+    } else {
+        const draw = cupsFindDraw(c.cup_slug, c.division);
+        if (draw) {
+            const played = (draw.matches || []).filter(m => !m.is_bye && m.winner_entry_id != null).length;
+            now = played ? ` (with ${plural(played, 'result', 'results')})` : ' (no results yet)';
+        } else if (cupsState.loaded) now = null;
+    }
+    if (!confirm(`Put back the ${name} ${c.division_label} draw saved ${formatDateTime(c.archived_at)}?\n\n`
+        + (now === null ? `There is no ${c.division_label} draw now.` : `The draw there now${now} is replaced, and kept under Saved draws so you can switch back.`))) return;
+    clearMsg('cupsArchiveMsg');
+    btn.disabled = true;
+    btn.textContent = 'Restoring...';
+    const res = await apiCall('admin-cup-restore', { method: 'POST', body: JSON.stringify({ archive_id: id }) });
+    btn.disabled = false;
+    btn.textContent = 'Restore';
+    if (!res.success) { showMsg('cupsArchiveMsg', failText(res, 'the draw could not be put back'), 'error'); return; }
+    showMsg('cupsArchiveMsg', `${name}, ${c.division_label}: the saved draw is back.`, 'success');
+    if (knockout) {
+        koCloseManual(c.division);
+        koReload(c.division);
+    } else {
+        if (res.draw) cupsStoreDraw(res.draw); else cupsLoad();
+        delete cupsState.forms[cupsKey(c.cup_slug, c.division)];
+        cupsRefreshShown(c.cup_slug, c.division);
+        cupsArchiveLoad();
+    }
+}
+
+// Clicks, changes and typing in the Knockout Cup forms and the saved
+// draws, caught on the pane like the rest of the Cups pane's controls.
+function koOnClick(e) {
+    const btn = e.target.closest('[data-cups-act]');
+    if (!btn || btn.disabled) return false;
+    const act = btn.dataset.cupsAct;
+    const form = btn.closest('.cups-ko-form');
+    if (act === 'ko-manual') koOpenManual(btn.dataset.division);
+    else if (act === 'ko-manual-cancel' && form) koCloseManual(form.dataset.division);
+    else if (act === 'ko-manual-submit' && form) koSubmitManual(form);
+    else if (act === 'restore') cupsRestore(btn);
+    else return false;
+    return true;
+}
+function koOnEdit(e) {
+    const form = e.target.closest('.cups-ko-form');
+    if (form && koManual[form.dataset.division]) koRefreshManual(form);
+}
 
 // ============== Cups pane ==============
 // The team Knockout Cup, then the 3-2-1, Singles, Pairs, Good Friday,
@@ -2882,6 +3405,7 @@ function cupsRenderPane() {
     if (!cupsIsCup(cupsState.cup)) cupsState.cup = cupsKnockoutSlug;
     const knockout = cupsState.cup === cupsKnockoutSlug;
     cupsRenderPicker();
+    cupsArchiveRender();
     document.getElementById('cupsKnockout').hidden = !knockout;
     document.getElementById('cupsIntro').hidden = knockout;
     let note = '', type = 'info';
@@ -2961,7 +3485,7 @@ function cupsRenderPanel(division) {
         // The form goes on top; a bracket underneath is only hidden, so
         // Cancel brings it back as it was.
         head.innerHTML = `<div class="cups-panel-intro">${title}<p class="cups-line">${form.mode === 'redraw'
-            ? 'Redraw: making the draw replaces the current one and all its results.'
+            ? 'Redraw: making the draw replaces the current one' + (cupsArchive.ready ? ', which is kept under Saved draws.' : ' and all its results.')
             : 'New draw'}</p></div>`;
         Array.from(body.children).forEach(ch => { if (ch !== form.el && ch !== bracketEl) ch.remove(); });
         if (form.el.parentNode !== body) body.insertBefore(form.el, body.firstChild);
@@ -2974,10 +3498,15 @@ function cupsRenderPanel(division) {
         return;
     }
     try {
-        head.innerHTML = `<div class="cups-panel-intro">${title}<p class="cups-line">${escapeHtml(lib.formatLine(draw))}</p></div>
+        // A draw with results can't be redrawn or deleted (the server checks too).
+        const played = cupsPlayedCount(draw);
+        const lock = played ? ' disabled data-locked="1"' : '';
+        head.innerHTML = `<div class="cups-panel-intro">${title}<p class="cups-line">${escapeHtml(lib.formatLine(draw))}</p>`
+            + (played ? `<p class="cups-line">${escapeHtml(plural(played, 'result', 'results'))} recorded, so Redraw and Delete are locked. Press Undo on the results first if the draw really must go.</p>` : '')
+            + `</div>
             <div class="cups-actions row-actions">
-                <button type="button" class="btn btn--secondary btn--sm" data-cups-act="redraw">Redraw</button>
-                <button type="button" class="btn btn--delete btn--sm row-actions__danger" data-cups-act="delete">Delete draw</button>
+                <button type="button" class="btn btn--secondary btn--sm" data-cups-act="redraw"${lock}>Redraw</button>
+                <button type="button" class="btn btn--delete btn--sm row-actions__danger" data-cups-act="delete"${lock}>Delete draw</button>
             </div>`;
         // Same draw in the same container: CupDraw keeps its view, round and scroll.
         if (!bracketEl || bracketEl.dataset.drawId !== String(draw.draw_id)) {
@@ -3015,8 +3544,13 @@ function cupsRefreshShown(cup, division) {
     cupsRenderPicker();
 }
 
+// Results recorded in a draw: decided matches that are not byes.
+function cupsPlayedCount(draw) {
+    return ((draw && draw.matches) || []).filter(m => !m.is_bye && m.winner_entry_id != null).length;
+}
+
 function cupsApplyBusy(panel, on) {
-    panel.querySelectorAll('.cups-panel-head button').forEach(b => { b.disabled = on; });
+    panel.querySelectorAll('.cups-panel-head button').forEach(b => { b.disabled = on || b.dataset.locked === '1'; });
     const bracketEl = panel.querySelector('.cups-bracket');
     if (bracketEl && cupsLib()) cupsLib().setBusy(bracketEl, on);
 }
@@ -3080,16 +3614,24 @@ async function cupsDeleteDraw(division) {
     const cup = cupsState.cup;
     const draw = cupsFindDraw(cup, division);
     if (!draw || cupsState.busy[cupsKey(cup, division)]) return;
-    if (!confirm(`Delete the ${cupsCupName(cup)} ${cupsDivLabel(division)} draw and all its results? This cannot be undone.`)) return;
+    const played = cupsPlayedCount(draw);
+    if (played) {
+        cupsPanelMsg(cup, division, `This draw has ${plural(played, 'result', 'results')}, so it can't be deleted. Press Undo on them first if it really must go.`, 'error');
+        return;
+    }
+    if (!confirm(`Delete the ${cupsCupName(cup)} ${cupsDivLabel(division)} draw?\n\n`
+        + (cupsArchive.ready ? 'It is kept under Saved draws, so it can be put back.' : 'This cannot be undone.'))) return;
     clearMsg(cupsMsgId(division));
     const res = await cupsPost(cup, division, 'admin-comp-delete-draw', { draw_id: draw.draw_id },
         'The league website could not be reached, so the draw may not have been deleted. Press Refresh to check.');
     if (res.success) {
         cupsState.draws = cupsState.draws.filter(d => !cupsSameId(d.draw_id, draw.draw_id));
         cupsRefreshShown(cup, division);
-        cupsPanelMsg(cup, division, 'Draw deleted.', 'success');
+        cupsPanelMsg(cup, division, res.archived ? 'Draw deleted. It is kept under Saved draws.' : 'Draw deleted.', 'success');
+        cupsArchiveLoad();
     } else {
         cupsPanelMsg(cup, division, res.error || 'The draw could not be deleted.', 'error');
+        if (res.locked) cupsLoad();
     }
 }
 
@@ -3487,7 +4029,7 @@ async function cupsSubmitForm(division) {
     if (!check.ok) return;
     const replacing = form.mode === 'redraw';
     if (!confirm(`Make the ${cupsCupName(cup)} draw for ${cupsDivLabel(division)}: ${check.entries} entries?`
-        + (replacing ? '\n\nThis replaces the current draw and all its results.' : ''))) return;
+        + (replacing ? '\n\nThis replaces the current draw' + (cupsArchive.ready ? ', which is kept under Saved draws.' : '. It cannot be undone.') : ''))) return;
     const body = {
         cup, division, format: f.format, best_of: f.bestOf, has_plate: f.hasPlate,
         partner_mode: f.partnerMode, replace: replacing,
@@ -3504,7 +4046,8 @@ async function cupsSubmitForm(division) {
         delete cupsState.forms[key];
         if (res.draw) cupsStoreDraw(res.draw); else cupsLoad();
         cupsRefreshShown(cup, division);
-        cupsPanelMsg(cup, division, `Draw made: ${check.entries} entries.`, 'success');
+        cupsPanelMsg(cup, division, `Draw made: ${check.entries} entries.` + (replacing && cupsArchive.ready ? ' The old draw is kept under Saved draws.' : ''), 'success');
+        if (replacing) cupsArchiveLoad();
     } else if (res.exists) {
         // Fetch that draw so Cancel shows it, then write the message: the
         // reload redraws the pane, which clears the top-of-pane message used
@@ -3513,6 +4056,7 @@ async function cupsSubmitForm(division) {
         cupsPanelMsg(cup, division, 'There is already a draw for this cup and division. Press Cancel to see it, then use Redraw if you want to replace it.', 'error');
     } else {
         cupsPanelMsg(cup, division, res.error || 'The draw could not be made.', 'error');
+        if (res.locked) cupsLoad();
     }
 }
 
@@ -3521,6 +4065,7 @@ async function cupsSubmitForm(division) {
 // on the pane itself. -----
 
 function cupsOnClick(e) {
+    if (koOnClick(e)) return;
     const btn = e.target.closest('[data-cups-act]');
     if (!btn || btn.disabled) return;
     const act = btn.dataset.cupsAct;
@@ -3587,8 +4132,9 @@ async function cupsOnRefresh() {
         if (!cupsState.forms[cupsKey(cupsState.shownCup, panel.dataset.division)]) clearMsg(cupsMsgId(panel.dataset.division));
     });
     cupsClearKnockoutStatus();
+    clearMsg('cupsArchiveMsg');
     try {
-        await Promise.all([cupsLoad(), cupsKnockoutLoad()]);
+        await Promise.all([cupsLoad(), cupsKnockoutLoad(), cupsArchiveLoad()]);
     } finally {
         btn.disabled = false;
         btn.textContent = 'Refresh';
@@ -3601,6 +4147,8 @@ if (document.getElementById('paneCups')) {
     document.getElementById('paneCups').addEventListener('change', cupsOnChange);
     document.getElementById('paneCups').addEventListener('input', cupsOnInput);
     document.getElementById('paneCups').addEventListener('keydown', cupsOnKeydown);
+    document.getElementById('paneCups').addEventListener('change', koOnEdit);
+    document.getElementById('paneCups').addEventListener('input', koOnEdit);
     document.getElementById('paneCups').addEventListener('submit', (e) => e.preventDefault());
 }
 if (document.getElementById('cupsRefreshBtn')) {
@@ -3613,6 +4161,7 @@ if (document.querySelector('.admin-tab[data-pane="paneCups"]')) {
         cupsRenderPane();
         cupsLoad();
         cupsKnockoutLoad();
+        cupsArchiveLoad();
     });
 }
 
@@ -4034,7 +4583,7 @@ document.getElementById('seasonResetBtn').addEventListener('click', async () => 
     if (isBusy(btn)) return;
     clearMsg('resetMsg');
     // First confirmation
-    if (!confirm("FINAL WARNING ONE OF TWO\n\nThis will permanently delete ALL teams, players, league matches, the knockout cup bracket (both divisions), all cup competition draws, all singles and doubles results, 180s, high finishes, league standings, points adjustments and player requests.\n\nYour admin account and league announcements stay. There is NO undo.\n\nProceed?")) return;
+    if (!confirm("FINAL WARNING ONE OF TWO\n\nThis will permanently delete ALL teams, players, league matches, the knockout cup bracket (both divisions), all cup competition draws and their saved copies, all singles and doubles results, 180s, high finishes, league standings, points adjustments and player requests.\n\nYour admin account and league announcements stay. There is NO undo.\n\nProceed?")) return;
     // Second confirmation with typed phrase
     const typed = prompt('FINAL WARNING TWO OF TWO\n\nType the word RESET (in capitals) to confirm.');
     if (typed !== 'RESET') {
