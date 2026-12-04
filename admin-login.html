@@ -2988,7 +2988,9 @@ async function koOpenManual(division) {
     box.innerHTML = `
         <form class="cups-ko-form" data-division="${escapeHtml(division)}" novalidate>
             <h4 class="cups-ko-manual-title">Set the ${escapeHtml(divisionName(division))} draw by hand</h4>
-            <p class="cups-ko-form-intro">Put every team in its first-round match, in draw order: the winners of matches 1 and 2 meet in the next round, then 3 and 4, and so on. The home team is the one drawn first. Choose Bye where a team goes straight through. If a match has already been played, type the games each team won: the winner goes into the next round, and either captain can still send the full scorecard later.</p>
+            <p class="cups-ko-form-intro">Put every team in its first-round match, in draw order: the winners of matches 1 and 2 meet in the next round, then 3 and 4, and so on. The home team is the one drawn first. Choose Bye where a team goes straight through.</p>
+            <p class="cups-ko-form-intro">${prefill.length ? 'The current draw is filled in to start from. ' : ''}Picking a team that is already in another place swaps the two, so you can move teams around freely${prefill.length ? ', or press Clear all places to start from empty' : ''}.</p>
+            <p class="cups-ko-form-intro">If a match has already been played, type the games each team won: the winner goes into the next round, and either captain can still send the full scorecard later.</p>
             <div class="cups-field">
                 <label class="cups-field-label">First-round date
                     <input type="date" name="date" class="cups-input cups-date" value="${escapeHtml(date)}">
@@ -2998,6 +3000,7 @@ async function koOpenManual(division) {
             <div class="cups-summary" aria-live="polite"></div>
             <div class="cups-form-actions">
                 <button type="button" class="btn" data-cups-act="ko-manual-submit">Make this draw</button>
+                <button type="button" class="btn btn--secondary" data-cups-act="ko-manual-clear">Clear all places</button>
                 <button type="button" class="btn btn--secondary" data-cups-act="ko-manual-cancel">Cancel</button>
             </div>
         </form>`;
@@ -3014,9 +3017,39 @@ async function koOpenManual(division) {
             sc[1].value = String(Number(m.away_score) || 0);
         }
     });
+    // What each place held before its latest change, for swapping.
+    form.querySelectorAll('.cups-ko-team').forEach(s => { s.dataset.prev = s.value; });
     koRefreshManual(form);
     const first = form.querySelector('select');
     if (first) first.focus();
+}
+
+// Empties every place and score, to type a draw in from the start.
+function koClearManual(form) {
+    form.querySelectorAll('.cups-ko-team').forEach(s => { s.value = ''; s.dataset.prev = ''; });
+    form.querySelectorAll('.cups-ko-score').forEach(s => { s.value = ''; });
+    koRefreshManual(form, 'All places cleared.');
+    const first = form.querySelector('.cups-ko-team');
+    if (first) first.focus();
+}
+
+// A team picked that is already in another place swaps with what this
+// place held, so a filled-in draw can be rearranged one pick at a time.
+function koSwapManual(form, sel) {
+    const v = sel.value;
+    const prev = sel.dataset.prev || '';
+    sel.dataset.prev = v;
+    if (!v || v === 'bye') return '';
+    const selects = Array.from(form.querySelectorAll('.cups-ko-team'));
+    const other = selects.find(s => s !== sel && s.value === v);
+    if (!other) return '';
+    other.value = prev;
+    other.dataset.prev = prev;
+    const info = koManual[form.dataset.division];
+    const name = id => ((info.teams.find(t => String(t.team_id) === id) || {}).team_name || 'That team');
+    const match = Math.floor(selects.indexOf(other) / 2) + 1;
+    const left = prev === 'bye' ? 'a bye' : prev ? name(prev) : 'an empty place';
+    return `Swapped: ${name(v)} moved here, and match ${match} now has ${left}.`;
 }
 
 function koCloseManual(division) {
@@ -3076,23 +3109,29 @@ function koReadManual(form) {
     return { division, matches, results, problem, date: form.querySelector('input[name="date"]').value };
 }
 
-// A team picked in one place is greyed out in all the others; then re-check.
-function koRefreshManual(form) {
+// Every team stays pickable everywhere (picking a placed one swaps, see
+// koSwapManual); each option says which match the team is in now. Then
+// re-check. $note, if any, leads the summary (e.g. what a swap did).
+function koRefreshManual(form, note) {
+    const info = koManual[form.dataset.division];
+    const names = new Map(info.teams.map(t => [String(t.team_id), t.team_name]));
     const selects = Array.from(form.querySelectorAll('.cups-ko-team'));
-    const owner = new Map();
-    selects.forEach(s => { if (s.value && s.value !== 'bye' && !owner.has(s.value)) owner.set(s.value, s); });
+    const where = new Map();   // team id -> the match it is in now
+    selects.forEach((s, i) => { if (names.has(s.value) && !where.has(s.value)) where.set(s.value, Math.floor(i / 2) + 1); });
     selects.forEach(s => {
         for (let k = 0; k < s.options.length; k++) {
             const o = s.options[k];
-            if (o.value && o.value !== 'bye') o.disabled = owner.has(o.value) && owner.get(o.value) !== s;
+            if (!names.has(o.value)) continue;
+            const text = names.get(o.value) + (o.value !== s.value && where.has(o.value) ? ` (now in match ${where.get(o.value)})` : '');
+            if (o.disabled) o.disabled = false;
+            if (o.textContent !== text) o.textContent = text;
         }
     });
     const f = koReadManual(form);
-    const info = koManual[f.division];
     const box = form.querySelector('.cups-summary');
     const teams = info.teams.length;
-    box.textContent = f.problem || `${info.size} places: ${plural(teams, 'team', 'teams')} and ${plural(info.size - teams, 'bye', 'byes')}`
-        + (f.results ? `, with ${plural(f.results, 'result', 'results')} already played.` : '.');
+    box.textContent = (note ? note + ' ' : '') + (f.problem || `${info.size} places: ${plural(teams, 'team', 'teams')} and ${plural(info.size - teams, 'bye', 'byes')}`
+        + (f.results ? `, with ${plural(f.results, 'result', 'results')} already played.` : '.'));
     box.classList.toggle('cups-bad', !!f.problem);
     form.querySelector('[data-cups-act="ko-manual-submit"]').disabled = !!f.problem || !!_drawing[f.division];
     return f;
@@ -3243,13 +3282,20 @@ function koOnClick(e) {
     if (act === 'ko-manual') koOpenManual(btn.dataset.division);
     else if (act === 'ko-manual-cancel' && form) koCloseManual(form.dataset.division);
     else if (act === 'ko-manual-submit' && form) koSubmitManual(form);
+    else if (act === 'ko-manual-clear' && form) koClearManual(form);
     else if (act === 'restore') cupsRestore(btn);
     else return false;
     return true;
 }
 function koOnEdit(e) {
     const form = e.target.closest('.cups-ko-form');
-    if (form && koManual[form.dataset.division]) koRefreshManual(form);
+    if (!form || !koManual[form.dataset.division]) return;
+    if (e.target.classList.contains('cups-ko-team')) {
+        // A pick fires input then change: act once, on change.
+        if (e.type === 'change') koRefreshManual(form, koSwapManual(form, e.target));
+        return;
+    }
+    koRefreshManual(form);
 }
 
 // ============== Cups pane ==============
