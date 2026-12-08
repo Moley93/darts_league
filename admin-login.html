@@ -2424,10 +2424,25 @@ document.getElementById('walkoverForm').addEventListener('submit', async (e) => 
     const btn = f.querySelector('button[type="submit"]');
     if (isBusy(btn)) return;
     setBusy(btn, 'Recording...');
-    const res = await apiCall('admin-record-walkover', { method: 'POST', body: JSON.stringify({
+    const body = {
         home_team_id: homeId, away_team_id: awayId, forfeit_team_id: forfeitId,
         match_date: el['match_date'].value, points_awarded: awarded, deduction: deduction, note: el['note'].value,
-    }) });
+    };
+    let res = await apiCall('admin-record-walkover', { method: 'POST', body: JSON.stringify(body) });
+    // The same two teams already have a result within a week of this date.
+    // That may be this very fixture (captain cards are dated the day they
+    // were sent), or a different game such as a catch-up: the admin decides.
+    if (!res.success && res.needs_confirm) {
+        const again = confirm(res.error + '\n\nIf that was a different game (for example a catch-up match), press OK to record this forfeit as well.'
+            + '\n\nIf it is this same fixture, press Cancel: it has already been recorded.');
+        if (!again) {
+            setIdle(btn, 'Record forfeit');
+            showMsg('walkoverMsg', 'Forfeit not recorded. ' + res.error, 'info');
+            return;
+        }
+        body.allow_nearby = true;
+        res = await apiCall('admin-record-walkover', { method: 'POST', body: JSON.stringify(body) });
+    }
     setIdle(btn, 'Record forfeit');
     if (res.network) {
         showMsg('walkoverMsg', 'The league website could not be reached, so the forfeit may not have been saved. Check Match results before you try again.', 'error');

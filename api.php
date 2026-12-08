@@ -3514,18 +3514,36 @@ function adminRecordWalkover() {
     if ($teams[$homeId]['division'] !== $teams[$awayId]['division']) returnJson(['success' => false, 'error' => 'Both teams must be in the same division.']);
     $division = $teams[$homeId]['division'];
 
-    // Refuse a second result for the same fixture. Captain cards are dated
-    // the day they were submitted, not the fixture date, so look a week
-    // either side rather than at the exact date.
-    $dup = $pdo->prepare("SELECT match_date, home_score, away_score FROM matches
+    // Guard against recording the same fixture twice. The same forfeit
+    // already on this exact date is always refused (a double entry). Any
+    // other league result between these teams within a week is only a
+    // warning: captain cards are dated the day they were submitted, so a
+    // result a few days away may be this very fixture, but it may just as
+    // well be a different game (a catch-up the week before). The admin
+    // sees it and can confirm, which sends allow_nearby.
+    $dup = $pdo->prepare("SELECT match_date, home_score, away_score, is_walkover FROM matches
         WHERE match_type = 'league' AND ABS(DATEDIFF(match_date, ?)) <= 7
           AND ((home_team_id = ? AND away_team_id = ?) OR (home_team_id = ? AND away_team_id = ?))
-        ORDER BY match_date LIMIT 1");
-    $dup->execute([$date, $homeId, $awayId, $awayId, $homeId]);
-    if ($existing = $dup->fetch()) {
-        returnJson(['success' => false, 'error' => 'A league result between these teams already exists dated '
-            . date('j M Y', strtotime($existing['match_date'])) . ' (' . $existing['home_score'] . '-' . $existing['away_score']
-            . '). Delete it first from Match Results if it is wrong.']);
+        ORDER BY ABS(DATEDIFF(match_date, ?)), match_date");
+    $dup->execute([$date, $homeId, $awayId, $awayId, $homeId, $date]);
+    $nearby = $dup->fetchAll();
+    foreach ($nearby as $row) {
+        if ((int)$row['is_walkover'] === 1 && substr((string)$row['match_date'], 0, 10) === $date) {
+            returnJson(['success' => false, 'error' => 'A forfeit between these teams is already recorded for '
+                . date('j M Y', strtotime($date)) . ' (' . $row['home_score'] . '-' . $row['away_score']
+                . '). Delete it first from Match Results if it is wrong.']);
+        }
+    }
+    if ($nearby && empty($d['allow_nearby'])) {
+        $list = [];
+        foreach ($nearby as $row) {
+            $list[] = date('j M Y', strtotime($row['match_date'])) . ' (' . $row['home_score'] . '-' . $row['away_score']
+                . ((int)$row['is_walkover'] === 1 ? ', a forfeit' : '') . ')';
+        }
+        returnJson(['success' => false, 'needs_confirm' => true, 'nearby' => $list,
+            'error' => (count($list) === 1 ? 'A league result between these teams is already recorded within a week of this date: '
+                                           : 'League results between these teams are already recorded within a week of this date: ')
+                . implode(', ', $list) . '.']);
     }
 
     $homeScore = ($forfeitId === $awayId) ? $awarded : 0;
