@@ -1026,7 +1026,8 @@
                             <li><strong>Edit</strong> opens a league result so you can change its games, 180s and high finishes.</li>
                             <li><strong>Delete</strong> removes a league result with all its games, 180s and high finishes. The league table and the player rankings update by themselves. There is no undo.</li>
                             <li>A walkover cannot be edited: delete it, then record it again under Forfeits and deductions.</li>
-                            <li>Captains enter cup results. Deleting a cup result puts the match back to awaiting a result and takes the winner back out of the next round.</li>
+                            <li><strong>Enter result</strong> or <strong>Edit result</strong> on a cup match opens the cup form (trebles, singles and the 1001 team game), the same one captains use. Saving it moves the winner into the next round.</li>
+                            <li>Deleting a cup result puts the match back to awaiting a result and takes the winner back out of the next round.</li>
                         </ul>
                     </div>
                     <p class="filters__status list-status" id="matchesStatus" aria-live="polite"></p>
@@ -2230,9 +2231,10 @@ function matchRowHtml(m) {
     // Walkovers carry their score directly (no game rows), so the
     // game-by-game editor can't represent them: delete + re-record instead.
     const isWo = Number(m.is_walkover) === 1;
-    // Cup matches are bracket slots: their results are entered and
-    // edited by the captains, and Delete clears a result (taking the
-    // winner back out of the next round) rather than removing the match.
+    // Cup matches are bracket slots with their own game format: Enter or
+    // Edit result opens the cup form (openCupEditModal), and Delete clears
+    // a result (taking the winner back out of the next round) rather than
+    // removing the match.
     const isCup = m.match_type === 'cup';
     const bothTeams = !!m.home_team_id && !!m.away_team_id;
     const isBye = isCup && (!bothTeams || /bye/i.test(m.home_team_name || '') || /bye/i.test(m.away_team_name || ''));
@@ -2247,8 +2249,10 @@ function matchRowHtml(m) {
     else if (isCup && !played && bothTeams && !isBye) result += '<span class="badge badge--warning">Awaiting result</span>';
     let actions;
     if (isCup) {
-        if (played && !isBye) actions = rowButton('btn--delete', 'delete', m.match_id, 'Delete result', what, ' data-cup="1"');
-        else actions = '<span class="row-note">' + (isBye && played ? 'A bye' : bothTeams ? 'Captains send the result' : 'Teams not known yet') + '</span>';
+        if (bothTeams && !isBye) {
+            actions = rowButton('btn--secondary', 'cup-edit', m.match_id, played ? 'Edit result' : 'Enter result', what)
+                + (played ? rowButton('btn--delete row-actions__danger', 'delete', m.match_id, 'Delete result', what, ' data-cup="1"') : '');
+        } else actions = '<span class="row-note">' + (bothTeams || played ? 'A bye' : 'Teams not known yet') + '</span>';
     } else if (isWo) {
         actions = rowButton('btn--delete', 'delete', m.match_id, 'Delete', what, ' data-wo="1"');
     } else {
@@ -2306,6 +2310,7 @@ document.querySelector('#matchesTable tbody').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-act]');
     if (!b) return;
     if (b.dataset.act === 'edit') openMatchEditModal(b.dataset.id);
+    else if (b.dataset.act === 'cup-edit') openCupEditModal(b.dataset.id);
     else if (b.dataset.act === 'delete') deleteMatch(b.dataset.id, b.dataset.wo === '1', b.dataset.cup === '1', b);
 });
 
@@ -4547,7 +4552,8 @@ document.getElementById('matchEditBody').addEventListener('click', (e) => {
     const retry = e.target.closest('[data-retry]');
     if (!retry) return;
     document.getElementById('matchEditTitle').focus();
-    openMatchEditModal(retry.getAttribute('data-id'));
+    if (retry.hasAttribute('data-cup')) openCupEditModal(retry.getAttribute('data-id'));
+    else openMatchEditModal(retry.getAttribute('data-id'));
 });
 
 function closeMatchEditModal() { _meLoading = 0; closeDialog(); }
@@ -4631,6 +4637,338 @@ async function submitMatchEdit(e) {
         loadMatches();
     } else {
         showMsg(msg, failText(res, 'the match could not be saved'), 'error');
+        const box = document.getElementById(msg);
+        box.setAttribute('tabindex', '-1');
+        box.focus();
+    }
+}
+
+// ============== Enter or edit a Knockout Cup result ==============
+// Cup matches have their own format, the same form captains use on the
+// Team Login page: 2 trebles (3 a side) and 6 singles, one game each, best
+// of 5 legs in the Premier and of 3 in the A Division. First to 5 games
+// wins; at 4-4 after all 8 the 1001 team game (6 a side) decides it.
+// submit-cup-result saves it (admins may save any cup match) and moves the
+// winner into the next round. Players are picked by id.
+let _ce = null;   // { match: row from the match list, players: { home: [...], away: [...] } }
+
+function cePicks(side, group, count, gameName) {
+    let html = '';
+    for (let n = 1; n <= count; n++) {
+        const label = (side === 'home' ? 'Home' : 'Away') + ' player' + (count === 1 ? '' : ' ' + n) + ', ' + gameName;
+        html += '<select class="field__input ce-player" data-side="' + side + '" data-group="' + group + '" aria-label="' + escapeHtml(label) + '">'
+            + '<option value="">' + (count === 1 ? 'Choose a player' : 'Choose player ' + n) + '</option></select>';
+    }
+    return html;
+}
+function ceGameHtml(type, no, title, perSide, resultLabel, resultHtml) {
+    const id = 'ceGame' + (++_meUid);
+    const name = title.toLowerCase();
+    return '<div class="game ce-game" data-type="' + type + '" data-no="' + no + '" role="group" aria-labelledby="' + id + '">'
+        + '<h4 class="game__title" id="' + id + '">' + escapeHtml(title) + '</h4>'
+        + '<div class="game__error notice notice--danger" hidden></div>'
+        + '<div class="game__rows">'
+        + '<span class="game__label" aria-hidden="true">Home</span><div class="game__picks">' + cePicks('home', type, perSide, name) + '</div>'
+        + '<span class="game__label" aria-hidden="true">Away</span><div class="game__picks">' + cePicks('away', type, perSide, name) + '</div>'
+        + '<span class="game__label" aria-hidden="true">' + resultLabel + '</span><div class="game__picks">' + resultHtml + '</div>'
+        + '</div></div>';
+}
+
+// A player plays once per side across the trebles, once across the
+// singles and once in the 1001 team game: a player already picked in a
+// group is left out of that side's other lists in the same group.
+function ceRefreshPlayers() {
+    if (!_ce) return;
+    ['trebles', 'singles', 'team1001'].forEach(group => ['home', 'away'].forEach(side => {
+        const sels = Array.from(document.querySelectorAll('#ceForm .ce-player[data-group="' + group + '"][data-side="' + side + '"]'));
+        const taken = new Set(sels.map(s => s.value).filter(Boolean));
+        sels.forEach(s => {
+            const current = s.value;
+            const placeholder = s.options[0] ? s.options[0].text : 'Choose a player';
+            s.innerHTML = '';
+            s.add(new Option(placeholder, ''));
+            _ce.players[side].forEach(p => {
+                const id = String(p.player_id);
+                if (taken.has(id) && id !== current) return;
+                s.add(new Option(p.player_name, id));
+            });
+            s.value = current;
+        });
+    }));
+}
+
+// Games won from the scores picked; the 1001 team game shows only at 4-4
+// after all 8 games, and then counts too.
+function ceTally() {
+    let home = 0, away = 0, played = 0;
+    document.querySelectorAll('#ceForm .ce-score').forEach(s => {
+        if (!s.value) return;
+        const p = s.value.split('-').map(Number);
+        played++;
+        if (p[0] > p[1]) home++; else away++;
+    });
+    const decider = played === 8 && home === 4 && away === 4;
+    const wrap = document.getElementById('ceDeciderWrap');
+    if (wrap) wrap.hidden = !decider;
+    if (decider) {
+        const w = document.querySelector('#ceForm .ce-winner').value;
+        if (w === 'home') home++;
+        else if (w === 'away') away++;
+    }
+    const out = document.getElementById('ceScore');
+    if (out && _ce) out.textContent = _ce.match.home_team_name + ' ' + home + ' - ' + away + ' ' + _ce.match.away_team_name;
+    return { home: home, away: away, decider: decider };
+}
+
+// A 180 or high finish row; the player list holds both squads.
+function ceAddStatRow(is180, initial) {
+    const wrapId = is180 ? 'ce180s' : 'ceHighFinishes', addId = is180 ? 'ceAdd180' : 'ceAddFinish';
+    const row = document.createElement('div');
+    row.className = 'stats-row stat-entry';
+    row.innerHTML = is180
+        ? meStatRowHtml('ce-stat-player', 'ce-stat-value', 'How many 180s', 'min="1" value="1"', [], '180')
+        : meStatRowHtml('ce-stat-player', 'ce-stat-value', 'Finish (100 to 170)', 'min="100" max="170"', [], 'high finish');
+    const sel = row.querySelector('.ce-stat-player');
+    [['home', _ce.match.home_team_name], ['away', _ce.match.away_team_name]].forEach(([side, team]) => {
+        _ce.players[side].forEach(p => sel.add(new Option(p.player_name + ' (' + team + ')', String(p.player_id))));
+    });
+    if (initial) {
+        const id = String(initial.player_id);
+        if (!Array.prototype.some.call(sel.options, o => o.value === id)) sel.add(new Option(initial.player_name, id));
+        sel.value = id;
+        row.querySelector('.ce-stat-value').value = initial.value;
+    }
+    row.querySelector('.remove-stat-btn').addEventListener('click', () => {
+        row.remove();
+        document.getElementById(addId).focus();
+    });
+    document.getElementById(wrapId).appendChild(row);
+    return row;
+}
+
+async function openCupEditModal(matchId) {
+    clearMsg('matchEditMsg');
+    const title = document.getElementById('matchEditTitle');
+    const body = document.getElementById('matchEditBody');
+    title.textContent = 'Cup result';
+    body.innerHTML = stateHtml('loading', 'Loading the cup match...');
+    openDialog(document.getElementById('matchEditBackdrop'), closeMatchEditModal, title);
+    const token = ++_meUid;
+    _meLoading = token;
+    _ce = null;
+
+    const m = (_matchesCache || []).find(x => String(x.match_id) === String(matchId));
+    if (!m || !m.home_team_id || !m.away_team_id) {
+        body.innerHTML = '<div class="state state--error"><p>Sorry, this cup match could not be found in the list. Close this and reload the page.</p></div>';
+        return;
+    }
+    const played = m.status === 'completed';
+    const getJson = url => fetch(url, { credentials: 'same-origin' }).then(r => r.json()).catch(() => null);
+    const [homePlayers, awayPlayers, detail] = await Promise.all([
+        getJson(`${API}?endpoint=players&team_id=${encodeURIComponent(m.home_team_id)}`),
+        getJson(`${API}?endpoint=players&team_id=${encodeURIComponent(m.away_team_id)}`),
+        played ? getJson(`${API}?endpoint=match-details&match_id=${encodeURIComponent(m.match_id)}`) : Promise.resolve(null),
+    ]);
+    if (_meLoading !== token) return;   // closed, or another match opened meanwhile
+    // Never offer an empty form over a saved result: saving it would replace that result.
+    if (!Array.isArray(homePlayers) || !Array.isArray(awayPlayers)
+        || (played && !(detail && detail.success !== false && Array.isArray(detail.cupGames)))) {
+        body.innerHTML = stateHtml('error', 'Sorry, the match and its players could not all be loaded, so the result cannot be changed just now.')
+            .replace('data-retry>Try again', 'data-retry data-cup="1" data-id="' + escapeHtml(m.match_id) + '">Try again');
+        return;
+    }
+
+    const byName = (a, b) => String(a.player_name).localeCompare(String(b.player_name));
+    const players = { home: homePlayers.slice().sort(byName), away: awayPlayers.slice().sort(byName) };
+    const games = played ? detail.cupGames : [];
+    // A player saved in this result who has since left the squad still shows.
+    games.forEach(g => ['home', 'away'].forEach(side => (g[side + '_players'] || []).forEach(p => {
+        if (!players[side].some(x => Number(x.player_id) === Number(p.player_id))) {
+            players[side].push({ player_id: p.player_id, player_name: p.player_name + ' (not in the squad now)' });
+        }
+    })));
+    _ce = { match: m, players: players };
+
+    const div = m.division;
+    const legs = div === 'premier' ? 5 : 3;
+    const scoreHtml = name => '<select class="field__input ce-score" aria-label="' + escapeHtml('Score, ' + name) + '">' + optionListHtml(singlesScoreOpts(div)) + '</select>';
+    let trebles = '', singles = '';
+    for (let i = 1; i <= 2; i++) trebles += ceGameHtml('trebles', i, 'Trebles game ' + i, 3, 'Score', scoreHtml('trebles game ' + i));
+    for (let i = 1; i <= 6; i++) singles += ceGameHtml('singles', i, 'Singles game ' + i, 1, 'Score', scoreHtml('singles game ' + i));
+    const winnerHtml = '<select class="field__input ce-winner" aria-label="Winner, 1001 team game">'
+        + '<option value="">Choose the winner</option>'
+        + '<option value="home">' + escapeHtml(m.home_team_name) + ' won</option>'
+        + '<option value="away">' + escapeHtml(m.away_team_name) + ' won</option></select>';
+
+    let html = '<p class="match-facts">' + escapeHtml(['Match ' + m.match_id, formatDate(m.match_date) || 'No date',
+        'Cup' + (m.cup_round ? ', ' + m.cup_round : ''), divisionName(div)].filter(Boolean).join(', ')) + '</p>';
+    if (played && !games.length) {
+        html += '<div class="notice notice--warning"><p>This result (' + Number(m.home_score) + '-' + Number(m.away_score)
+            + ') was saved as a score only, with no games (for example from the draw by hand). Enter the games below to replace it.</p></div>';
+    }
+    html += `<form id="ceForm" novalidate>
+        <p class="member-panel__part-intro">Trebles and singles are best of ${legs} legs. First to 5 games wins: games not played once a team had 5 can be left blank. At 4-4 after all 8 games the 1001 team game decides it. Cup games do not count in the player rankings; 180s and high finishes do.</p>
+
+        <section class="match-edit-part" aria-labelledby="ceTrebles-title">
+            <h3 class="member-panel__part-title" id="ceTrebles-title">Trebles</h3>
+            <p class="member-panel__part-intro">2 games, 3 players a side.</p>
+            <div class="game-grid" id="ceTrebles">${trebles}</div>
+        </section>
+
+        <section class="match-edit-part" aria-labelledby="ceSingles-title">
+            <h3 class="member-panel__part-title" id="ceSingles-title">Singles</h3>
+            <p class="member-panel__part-intro">6 games.</p>
+            <div class="game-grid" id="ceSingles">${singles}</div>
+        </section>
+
+        <section class="match-edit-part" id="ceDeciderWrap" aria-labelledby="ceDecider-title" hidden>
+            <h3 class="member-panel__part-title" id="ceDecider-title">1001 team game</h3>
+            <p class="member-panel__part-intro">It's 4-4: 6 players a side decide the match.</p>
+            <div class="game-grid" id="ceDecider">${ceGameHtml('team1001', 1, '1001 team game', 6, 'Winner', winnerHtml)}</div>
+        </section>
+
+        <section class="match-edit-part" aria-labelledby="ce180s-title">
+            <h3 class="member-panel__part-title" id="ce180s-title">180s</h3>
+            <div class="card stat-list">
+                <div id="ce180s"></div>
+                <button type="button" id="ceAdd180" class="btn btn--secondary stat-list__add">Add another 180</button>
+            </div>
+        </section>
+
+        <section class="match-edit-part" aria-labelledby="ceHighFinishes-title">
+            <h3 class="member-panel__part-title" id="ceHighFinishes-title">High finishes</h3>
+            <div class="card stat-list">
+                <div id="ceHighFinishes"></div>
+                <button type="button" id="ceAddFinish" class="btn btn--secondary stat-list__add">Add another high finish</button>
+            </div>
+        </section>
+
+        <p class="me-total" aria-live="polite">Score from these games: <strong id="ceScore"></strong></p>
+        <div class="modal__actions">
+            <button type="button" class="btn btn--secondary" id="ceCancel">Cancel</button>
+            <button type="submit" class="btn">${played ? 'Save changes' : 'Save result'}</button>
+        </div>
+    </form>`;
+
+    body.innerHTML = html;
+    title.textContent = (played ? 'Edit the cup result: ' : 'Enter the cup result: ') + m.home_team_name + ' v ' + m.away_team_name;
+    document.getElementById('ceCancel').addEventListener('click', closeMatchEditModal);
+
+    // Fill the player lists, put the saved games in, then leave out the players already picked.
+    ceRefreshPlayers();
+    games.forEach(g => {
+        const box = document.querySelector('#ceForm .ce-game[data-type="' + g.game_type + '"][data-no="' + g.game_no + '"]');
+        if (!box) return;
+        ['home', 'away'].forEach(side => {
+            const sels = box.querySelectorAll('.ce-player[data-side="' + side + '"]');
+            (g[side + '_players'] || []).forEach((p, i) => { if (sels[i]) sels[i].value = String(p.player_id); });
+        });
+        if (g.game_type === 'team1001') box.querySelector('.ce-winner').value = g.home_score > g.away_score ? 'home' : 'away';
+        else box.querySelector('.ce-score').value = g.home_score + '-' + g.away_score;
+    });
+    ceRefreshPlayers();
+
+    const saved180s = played ? (detail.oneEighties || []) : [];
+    const savedFinishes = played ? (detail.highFinishes || []) : [];
+    saved180s.forEach(r => ceAddStatRow(true, { player_id: r.player_id, player_name: r.player_name, value: r.count }));
+    if (!saved180s.length) ceAddStatRow(true);
+    savedFinishes.forEach(r => ceAddStatRow(false, { player_id: r.player_id, player_name: r.player_name, value: r.finish_value }));
+    if (!savedFinishes.length) ceAddStatRow(false);
+    document.getElementById('ceAdd180').addEventListener('click', () => ceAddStatRow(true).querySelector('select').focus());
+    document.getElementById('ceAddFinish').addEventListener('click', () => ceAddStatRow(false).querySelector('select').focus());
+
+    const form = document.getElementById('ceForm');
+    form.addEventListener('submit', submitCupEdit);
+    form.addEventListener('change', (e) => {
+        if (e.target.classList.contains('ce-player')) ceRefreshPlayers();
+        if (e.target.matches('.ce-score, .ce-winner')) ceTally();
+        const game = e.target.closest('.ce-game');
+        if (game && game.classList.contains('game--invalid')) meMarkGame(game, '');
+    });
+    ceTally();
+}
+
+async function submitCupEdit(e) {
+    e.preventDefault();
+    const form = e.target;
+    const msg = 'matchEditMsg';
+    clearMsg(msg);
+    if (!_ce) return;
+    const m = _ce.match;
+    const score = ceTally();
+    const payload = { match_id: Number(m.match_id), trebles: [], singles: [], team1001: null, oneEighties: [], highFinishes: [] };
+
+    // Games left blank were not played and are skipped; a half-filled one is marked.
+    const problems = [];
+    form.querySelectorAll('.ce-game').forEach(g => {
+        const type = g.getAttribute('data-type'), no = Number(g.getAttribute('data-no'));
+        if (type === 'team1001' && !score.decider) { meMarkGame(g, ''); return; }
+        const sels = Array.from(g.querySelectorAll('select'));
+        const filled = sels.filter(s => s.value).length;
+        if (filled && filled < sels.length) {
+            meMarkGame(g, type === 'singles'
+                ? 'Only partly filled in: choose both players and the score, or clear the game.'
+                : 'Only partly filled in: choose every player and the ' + (type === 'team1001' ? 'winner' : 'score') + ', or clear the game.');
+            problems.push(g);
+            return;
+        }
+        meMarkGame(g, '');
+        if (!filled) return;
+        const ids = side => Array.from(g.querySelectorAll('.ce-player[data-side="' + side + '"]')).map(s => Number(s.value));
+        if (type === 'team1001') payload.team1001 = { home: ids('home'), away: ids('away'), winner: g.querySelector('.ce-winner').value };
+        else payload[type].push({ game_no: no, home: ids('home'), away: ids('away'), score: g.querySelector('.ce-score').value });
+    });
+    if (problems.length) {
+        showMsg(msg, (problems.length === 1 ? 'One game needs' : problems.length + ' games need') + ' fixing before the result can be saved. ' + (problems.length === 1 ? 'It is' : 'They are') + ' marked in red.', 'error');
+        const first = problems[0].querySelector('select');
+        if (first) first.focus();
+        return;
+    }
+    if (score.decider && !payload.team1001) {
+        showMsg(msg, "It's 4-4, so enter the 1001 team game to decide the match.", 'error');
+        const first = document.querySelector('#ceDecider select');
+        if (first) first.focus();
+        return;
+    }
+    if (Math.max(score.home, score.away) < 5) {
+        showMsg(msg, "Not finished yet: it's " + score.home + '-' + score.away + ' and a team needs 5 games to win. Enter the remaining games.', 'error');
+        const empty = Array.from(form.querySelectorAll('.ce-score')).find(s => !s.value);
+        if (empty) empty.focus();
+        return;
+    }
+    form.querySelectorAll('#ce180s .stats-row').forEach(r => {
+        const p = r.querySelector('.ce-stat-player').value, c = r.querySelector('.ce-stat-value').value;
+        if (p && c) payload.oneEighties.push({ player_id: Number(p), count: parseInt(c, 10) });
+    });
+    form.querySelectorAll('#ceHighFinishes .stats-row').forEach(r => {
+        const p = r.querySelector('.ce-stat-player').value, v = r.querySelector('.ce-stat-value').value;
+        if (p && v) payload.highFinishes.push({ player_id: Number(p), value: parseInt(v, 10) });
+    });
+
+    const homeWins = score.home > score.away;
+    const winner = homeWins ? m.home_team_name : m.away_team_name;
+    let ask = 'Save ' + m.home_team_name + ' ' + score.home + ' - ' + score.away + ' ' + m.away_team_name + '?\n\n'
+        + winner + (m.next_match_id ? ' go through to the next round.' : ' win the cup.');
+    if (m.status === 'completed' && Number(m.home_score) !== Number(m.away_score) && (Number(m.home_score) > Number(m.away_score)) !== homeWins) {
+        ask += '\n\nThis changes the winner: ' + winner + ' take the place of ' + (homeWins ? m.away_team_name : m.home_team_name) + ' in the next round.';
+    }
+    if (!confirm(ask)) return;
+
+    const btn = form.querySelector('button[type="submit"]');
+    if (isBusy(btn)) return;
+    const label = btn.textContent;
+    setBusy(btn, 'Saving...');
+    const res = await apiCall('submit-cup-result', { method: 'POST', body: JSON.stringify(payload) });
+    setIdle(btn, label);
+    if (res.success) {
+        closeMatchEditModal();
+        showMsg('matchesMsg', 'Cup result saved: ' + m.home_team_name + ' ' + res.home_score + ' - ' + res.away_score + ' ' + m.away_team_name + '. '
+            + (res.next_round ? res.winner + ' go through to the ' + res.next_round + '.' : res.winner + ' win the cup.'), 'success');
+        loadMatches();
+        loadBracketStatus('premier');
+        loadBracketStatus('a');
+    } else {
+        showMsg(msg, failText(res, 'the cup result could not be saved') + ' What you entered is still here.', 'error');
         const box = document.getElementById(msg);
         box.setAttribute('tabindex', '-1');
         box.focus();

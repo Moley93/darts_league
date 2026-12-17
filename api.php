@@ -1420,7 +1420,7 @@ function updateMatch() {
         $typeStmt = $pdo->prepare('SELECT match_type FROM matches WHERE match_id = ?');
         $typeStmt->execute([$matchIdForAuth]);
         if ($typeStmt->fetchColumn() === 'cup' || ($data['matchType'] ?? '') === 'cup') {
-            returnJson(['success' => false, 'error' => 'Cup results are entered and edited from the Cup option on the Team Login page.']);
+            returnJson(['success' => false, 'error' => 'Cup results have their own form: captains use the Cup option on the Team Login page, and admins use Enter result or Edit result on the cup match under Match results.']);
             return;
         }
 
