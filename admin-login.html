@@ -161,6 +161,46 @@
                 white-space: nowrap;
             }
         }
+        /* Match results: every button the same size, its words on one line
+           (on phones they are already full width). From 48em they stack in
+           one column, Delete set a little apart; from 64em, where there is
+           room, the Edit / Enter result buttons line up in one column and
+           the Delete buttons in the next, 24px away, down the whole list */
+        @media (min-width: 48em) {
+            body.page-admin-login #matchesTable .row-actions {
+                display: grid;
+                grid-template-columns: minmax(8.5rem, max-content);
+                grid-gap: 0.5rem 1.5rem;
+                gap: 0.5rem 1.5rem;
+                margin: 0;
+            }
+            body.page-admin-login #matchesTable .row-actions > * {
+                margin: 0;
+            }
+            body.page-admin-login #matchesTable .row-actions > .btn {
+                width: 100%;
+                padding-left: 0.5rem;
+                padding-right: 0.5rem;
+                white-space: nowrap;
+            }
+            body.page-admin-login #matchesTable .row-actions > .btn--delete:not(:first-child) {
+                margin-top: 0.5rem;
+            }
+        }
+        @media (min-width: 64em) {
+            body.page-admin-login #matchesTable .row-actions {
+                grid-template-columns: repeat(2, 8.5rem);
+            }
+            body.page-admin-login #matchesTable .row-actions > .btn--delete {
+                grid-column: 2;
+            }
+            body.page-admin-login #matchesTable .row-actions > .btn--delete:not(:first-child) {
+                margin-top: 0;
+            }
+            body.page-admin-login #matchesTable .row-actions > .row-note {
+                grid-column: 1 / -1;
+            }
+        }
         /* "Show all the players": under a long list */
         body.page-admin-login .list-more {
             margin-top: 1rem;
